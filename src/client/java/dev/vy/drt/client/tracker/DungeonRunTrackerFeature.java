@@ -46,6 +46,7 @@ import dev.vy.drt.tracking.DiagnosticSeverity;
 import dev.vy.drt.tracking.EvidenceStrength;
 import dev.vy.drt.tracking.EnchantedBookIdentity;
 import dev.vy.drt.tracking.KuudraChatLines;
+import dev.vy.drt.tracking.KuudraTierDetector;
 import dev.vy.drt.tracking.LootIdentityStrength;
 import dev.vy.drt.tracking.LootObservation;
 import dev.vy.drt.tracking.ChestSession;
@@ -147,9 +148,6 @@ public final class DungeonRunTrackerFeature {
 	private static final Pattern ENCHANT_LORE_LINE_PATTERN = Pattern.compile("^(.+?)\\s+([IVX]+)$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern BOSS_TIME_PATTERN = Pattern.compile("Defeated .+ in (\\d+)m\\s+(\\d+)s", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SHORT_FLOOR_PATTERN = Pattern.compile("(?:^|[^A-Z0-9])([FM])\\s*([1-7])(?:$|[^A-Z0-9])");
-	private static final Pattern KUUDRA_SHORT_TIER_PATTERN = Pattern.compile("(?:^|[^A-Z0-9])(?:K|T)\\s*([1-5])(?:$|[^A-Z0-9])", Pattern.CASE_INSENSITIVE);
-	private static final Pattern KUUDRA_TIER_WORD_PATTERN = Pattern.compile("\\bTIER\\s*(?:-|:)?\\s*(I{1,3}|IV|V|[1-5])\\b", Pattern.CASE_INSENSITIVE);
-	private static final Pattern KUUDRA_PAREN_TIER_PATTERN = Pattern.compile("\\(\\s*[KT]\\s*([1-5])\\s*\\)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SCORE_GRADE_PATTERN = Pattern.compile("\\bSCORE\\b.*(?:\\((S\\+|S|A|B|C|D)\\)|(?:^|\\s)(S\\+|S|A|B|C|D)\\s*$)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SCORE_VALUE_PATTERN = Pattern.compile("\\bSCORE\\b\\s*:?\\s*(\\d{1,3})", Pattern.CASE_INSENSITIVE);
 	/** Hypixel paginated Croesus title, e.g. "(1/3) CROESUS". */
@@ -165,14 +163,6 @@ public final class DungeonRunTrackerFeature {
 			"WOOD", "WOOD CHEST", "GOLD", "GOLD CHEST", "DIAMOND", "DIAMOND CHEST",
 			"EMERALD", "EMERALD CHEST", "OBSIDIAN", "OBSIDIAN CHEST", "BEDROCK", "BEDROCK CHEST",
 			"FREE", "FREE CHEST", "PAID", "PAID CHEST"
-	);
-	/** Longest / most specific names first so Infernal cannot lose to a weaker token. */
-	private static final List<Map.Entry<String, DungeonFloor>> KUUDRA_TIER_NAMES = List.of(
-			Map.entry("INFERNAL", DungeonFloor.K5),
-			Map.entry("BURNING", DungeonFloor.K3),
-			Map.entry("FIERY", DungeonFloor.K4),
-			Map.entry("BASIC", DungeonFloor.K1),
-			Map.entry("HOT", DungeonFloor.K2)
 	);
 	/** Paid-chest Cost lines name the key; longest first so "HOT KUUDRA KEY" beats bare "KUUDRA KEY". */
 	private static final List<Map.Entry<String, DungeonFloor>> KUUDRA_KEY_NAMES = List.of(
@@ -3752,12 +3742,12 @@ public final class DungeonRunTrackerFeature {
 
 		boolean entry = KuudraChatLines.isEntry(cleaned);
 		boolean completion = KuudraChatLines.isCompletion(cleaned);
-		boolean strongLine = entry || completion || hasStrongKuudraTierSignal(cleaned);
-		DungeonFloor lineTier = detectKuudraTierFromLine(cleaned, strongLine || insideKuudra || isCurrentFloorKuudra());
+		DungeonFloor lineTier = detectKuudraTierFromLine(cleaned, entry || completion || insideKuudra || isCurrentFloorKuudra());
 
-		// Never let arbitrary mid-run chat overwrite a known Infernal/T5 with a weak false positive.
-		if (strongLine && lineTier.isKuudra()) {
-			rememberKuudraTier(lineTier, true);
+		// Only the Hollow entry line may set tier from chat. Mid-run player chat
+		// ("lf kuudra hot tier") and completion lines must not overwrite a known Basic/K1.
+		if (entry && lineTier.isKuudra()) {
+			rememberKuudraTier(lineTier, true, EvidenceStrength.STRUCTURED_CHAT, DetectionSource.STRUCTURED_CHAT);
 		}
 
 		if (entry) {
@@ -3767,7 +3757,9 @@ public final class DungeonRunTrackerFeature {
 
 		if (!completion) return false;
 
-		DungeonFloor tier = bestKuudraTier(lineTier);
+		// Prefer the run's already-known floor; "KUUDRA DOWN!" carries no tier token.
+		DungeonFloor tier = bestKuudraTier(DungeonFloor.UNKNOWN);
+		if (!tier.isKuudra()) tier = bestKuudraTier(lineTier);
 		if (!currentRunActive && !runCountedThisDungeon) {
 			beginNewKuudraRun(now, tier);
 		}
@@ -3906,7 +3898,12 @@ public final class DungeonRunTrackerFeature {
 
 		if (insideKuudra && !insideDungeon) {
 			if (detectedKuudraTier.isKuudra()) {
-				rememberKuudraTier(detectedKuudraTier, true);
+				rememberKuudraTier(
+					detectedKuudraTier,
+					true,
+					EvidenceStrength.CONFIRMED_SCOREBOARD,
+					DetectionSource.CONFIRMED_SCOREBOARD
+				);
 			}
 			if (!wasKuudra && !currentRunActive && !runCountedThisDungeon) {
 				beginNewKuudraRun(now, bestKuudraTier(detectedKuudraTier));
@@ -5267,7 +5264,8 @@ public final class DungeonRunTrackerFeature {
 			if (line.contains("KUUDRA'S HOLLOW") || line.contains("KUUDRA HOLLOW")) return true;
 			if (line.startsWith("AREA:") && line.contains("KUUDRA")) return true;
 			if (line.contains("KUUDRA DOWN") || line.contains("KUUDRA DEFEATED")) return true;
-			if (line.contains("KUUDRA") && !line.contains("CORE") && (line.contains("TIER") || kuudraTierNameFromLine(line) != DungeonFloor.UNKNOWN)) {
+			if (line.contains("KUUDRA") && !line.contains("CORE")
+				&& (line.contains("TIER") || KuudraTierDetector.namedTierFromLine(line) != DungeonFloor.UNKNOWN)) {
 				return true;
 			}
 		}
@@ -5275,69 +5273,11 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private DungeonFloor detectKuudraTierFromLines(List<String> lines) {
-		boolean kuudraContext = lines.stream().anyMatch(line ->
-				line.contains("KUUDRA") || line.contains("HOLLOW"));
-		DungeonFloor best = DungeonFloor.UNKNOWN;
-		int bestScore = -1;
-		for (String line : lines) {
-			DungeonFloor tier = detectKuudraTierFromLine(line, kuudraContext);
-			if (!tier.isKuudra()) continue;
-			int score = kuudraTierConfidence(line, tier);
-			if (score > bestScore || (score == bestScore && kuudraTierNumber(tier) > kuudraTierNumber(best))) {
-				best = tier;
-				bestScore = score;
-			}
-		}
-		return best;
+		return KuudraTierDetector.detectFromLines(lines);
 	}
 
 	private DungeonFloor detectKuudraTierFromLine(String line, boolean kuudraContext) {
-		if (line == null || line.isBlank()) return DungeonFloor.UNKNOWN;
-		// "Burning Kuudra Core" drops from every tier; its prefix is not the run's tier.
-		if (line.contains("KUUDRA CORE")) return DungeonFloor.UNKNOWN;
-		boolean hasKuudra = line.contains("KUUDRA");
-		boolean hasHollow = line.contains("HOLLOW");
-		boolean strongContext = hasKuudra || hasHollow || line.contains("TIER");
-
-		// Named tiers first - "Infernal Tier!" must beat any later short-pattern noise.
-		boolean tierNameContext = strongContext
-				|| line.startsWith("TIER:")
-				|| line.startsWith("TIER ")
-				|| (kuudraContext && isLikelyStandaloneKuudraTierLine(line));
-		if (tierNameContext) {
-			DungeonFloor namedTier = kuudraTierNameFromLine(line);
-			if (namedTier != DungeonFloor.UNKNOWN) return namedTier;
-		}
-
-		Matcher parenMatcher = KUUDRA_PAREN_TIER_PATTERN.matcher(line);
-		if ((strongContext || kuudraContext) && parenMatcher.find()) {
-			return kuudraTier(parsePositiveInt(parenMatcher.group(1), -1));
-		}
-
-		Matcher wordMatcher = KUUDRA_TIER_WORD_PATTERN.matcher(line);
-		if ((strongContext || line.startsWith("TIER") || kuudraContext) && wordMatcher.find()) {
-			return kuudraTier(parseTierNumber(wordMatcher.group(1)));
-		}
-
-		// Short T5/K5 only with line-local Kuudra/Hollow context - never from ambient
-		// "we're in Kuudra" alone (that falsely matched digits in unrelated chat/scoreboard).
-		Matcher shortMatcher = KUUDRA_SHORT_TIER_PATTERN.matcher(line);
-		if (strongContext && shortMatcher.find()) {
-			return kuudraTier(parsePositiveInt(shortMatcher.group(1), -1));
-		}
-		if (kuudraContext && isLikelyStandaloneKuudraTierLine(line) && shortMatcher.reset().find()) {
-			return kuudraTier(parsePositiveInt(shortMatcher.group(1), -1));
-		}
-		return DungeonFloor.UNKNOWN;
-	}
-
-	private boolean isLikelyStandaloneKuudraTierLine(String line) {
-		if (line == null || line.isBlank()) return false;
-		String compact = line.replaceAll("[^A-Z0-9()]+", "");
-		if (compact.length() <= 8) return true;
-		return KUUDRA_PAREN_TIER_PATTERN.matcher(line).find()
-				|| KUUDRA_TIER_WORD_PATTERN.matcher(line).find()
-				|| kuudraTierNameFromLine(line) != DungeonFloor.UNKNOWN;
+		return KuudraTierDetector.detectFromLine(line, kuudraContext);
 	}
 
 	private boolean hasStrongKuudraTierSignal(String line) {
@@ -5355,17 +5295,6 @@ public final class DungeonRunTrackerFeature {
 		return insideKuudra || inCrimsonIsle;
 	}
 
-	private int kuudraTierConfidence(String line, DungeonFloor tier) {
-		if (tier == null || !tier.isKuudra()) return -1;
-		int score = 10;
-		if (line.contains("KUUDRA") || line.contains("HOLLOW")) score += 40;
-		if (line.contains("TIER")) score += 20;
-		if (kuudraTierNameFromLine(line) == tier) score += 30;
-		if (KUUDRA_PAREN_TIER_PATTERN.matcher(line).find()) score += 25;
-		score += kuudraTierNumber(tier);
-		return score;
-	}
-
 	private int kuudraTierNumber(DungeonFloor tier) {
 		if (tier == null) return -1;
 		return switch (tier) {
@@ -5376,15 +5305,6 @@ public final class DungeonRunTrackerFeature {
 			case K5 -> 5;
 			default -> -1;
 		};
-	}
-
-	private DungeonFloor kuudraTierNameFromLine(String line) {
-		if (line == null || line.isBlank()) return DungeonFloor.UNKNOWN;
-		String padded = " " + line.replaceAll("[^A-Z0-9]+", " ").trim() + " ";
-		for (Map.Entry<String, DungeonFloor> entry : KUUDRA_TIER_NAMES) {
-			if (padded.contains(" " + entry.getKey() + " ")) return entry.getValue();
-		}
-		return DungeonFloor.UNKNOWN;
 	}
 
 	private DungeonFloor detectFloorFromLines(List<String> lines) {
@@ -5427,30 +5347,6 @@ public final class DungeonRunTrackerFeature {
 		if (n < 1 || n > 7) return DungeonFloor.UNKNOWN;
 		boolean master = mode.equalsIgnoreCase("M");
 		return DungeonFloor.values()[master ? 7 + n - 1 : n - 1];
-	}
-
-	private DungeonFloor kuudraTier(int number) {
-		return switch (number) {
-			case 1 -> DungeonFloor.K1;
-			case 2 -> DungeonFloor.K2;
-			case 3 -> DungeonFloor.K3;
-			case 4 -> DungeonFloor.K4;
-			case 5 -> DungeonFloor.K5;
-			default -> DungeonFloor.UNKNOWN;
-		};
-	}
-
-	private int parseTierNumber(String value) {
-		if (value == null || value.isBlank()) return -1;
-		String normalized = value.trim().toUpperCase(Locale.ROOT);
-		return switch (normalized) {
-			case "I" -> 1;
-			case "II" -> 2;
-			case "III" -> 3;
-			case "IV" -> 4;
-			case "V" -> 5;
-			default -> parsePositiveInt(normalized, -1);
-		};
 	}
 
 	private int parseFloorNumber(String line) {
@@ -5502,6 +5398,20 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private void rememberKuudraTier(DungeonFloor tier, boolean trusted) {
+		rememberKuudraTier(
+			tier,
+			trusted,
+			trusted ? EvidenceStrength.CONFIRMED_GUI_COMPONENT : EvidenceStrength.RECENT_CONTEXT,
+			trusted ? DetectionSource.CONFIRMED_GUI_COMPONENT : DetectionSource.RECENT_CONTEXT
+		);
+	}
+
+	private void rememberKuudraTier(
+		DungeonFloor tier,
+		boolean trusted,
+		EvidenceStrength strength,
+		DetectionSource source
+	) {
 		if (tier == null || !tier.isKuudra()) return;
 		// Weak detections must not downgrade/overwrite a known tier mid-run (K5 -> K2).
 		if (!trusted
@@ -5511,14 +5421,24 @@ public final class DungeonRunTrackerFeature {
 				&& (currentRunActive || insideKuudra)) {
 			return;
 		}
+		DungeonFloor previous = currentFloor;
 		boolean accepted = updateActiveRunFloorProjection(
 			tier,
-			trusted ? EvidenceStrength.CONFIRMED_GUI_COMPONENT : EvidenceStrength.RECENT_CONTEXT,
-			trusted ? DetectionSource.CONFIRMED_GUI_COMPONENT : DetectionSource.RECENT_CONTEXT
+			strength == null ? EvidenceStrength.RECENT_CONTEXT : strength,
+			source == null ? DetectionSource.RECENT_CONTEXT : source
 		);
 		if (accepted || trackingSession.activeRun() == null) {
 			currentFloor = tier;
 			lastKnownKuudraFloor = tier;
+			if (previous != tier) {
+				DungeonRunTracker.LOGGER.info(
+					"[DRT] Kuudra tier set: {} -> {} trusted={} source={}",
+					previous == null ? "UNKNOWN" : previous.name(),
+					tier.name(),
+					trusted,
+					source == null ? "NONE" : source.name()
+				);
+			}
 		}
 	}
 
