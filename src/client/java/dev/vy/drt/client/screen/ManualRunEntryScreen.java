@@ -319,12 +319,11 @@ public final class ManualRunEntryScreen extends Screen {
 			parent.extractRenderState(g, mouseX, mouseY, partialTick);
 		}
 		g.fill(0, 0, width, height, dev.vy.drt.config.DrtTheme.color("scrim", 0xAA000000));
-		RoundedUiRenderer.beginFrame(g, width, height, 1.0F);
 
 		roundedPanel(g, ox, oy, winW, winH, 7, dev.vy.drt.config.DrtTheme.color("window.background", PANEL_BG), dev.vy.drt.config.DrtTheme.color("window.border", PANEL_BORDER));
 
 		g.text(font, isEditing() ? "Edit Run" : "Manual Run Entry", ox + MARGIN, oy + 11, dev.vy.drt.config.DrtTheme.color("text.pageTitle", TEXT_PRIMARY));
-		RoundedUiRenderer.line(ox + MARGIN, oy + TITLE_H - 5, ox + winW - MARGIN, oy + TITLE_H - 5, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", 0xFF292943));
+		RoundedUiRenderer.line(g, ox + MARGIN, oy + TITLE_H - 5, ox + winW - MARGIN, oy + TITLE_H - 5, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", 0xFF292943));
 
 		drawFieldLabel(g, "Floor", floorFieldX, floorFieldY - LABEL_H);
 		drawDropdownField(g, floorFieldX, floorFieldY, floorFieldW, floor.name(),
@@ -361,14 +360,13 @@ public final class ManualRunEntryScreen extends Screen {
 			drawChestDropdown(g, mouseX, mouseY);
 		}
 
-		RoundedUiRenderer.line(ox + MARGIN, btnY - 5, ox + winW - MARGIN, btnY - 5, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", 0xFF292943));
+		RoundedUiRenderer.line(g, ox + MARGIN, btnY - 5, ox + winW - MARGIN, btnY - 5, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", 0xFF292943));
 		drawButton(g, saveButtonX, btnY, 70, BTN_H, "Save", mouseX, mouseY);
 		drawButton(g, cancelButtonX, btnY, 70, BTN_H, "Cancel", mouseX, mouseY);
 
 		if (selectedSlot != -1) {
 			drawSearchOverlay(g, mouseX, mouseY);
 		}
-		RoundedUiRenderer.endFrame();
 	}
 
 	private void drawFieldLabel(GuiGraphicsExtractor g, String label, int x, int y) {

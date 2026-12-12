@@ -28,18 +28,11 @@ loom {
 	}
 }
 
-val nanoVgVersion = if (project.property("minecraft_version") == "26.3") "3.4.3" else "3.4.1"
-
 dependencies {
 	minecraft("com.mojang:minecraft:${project.property("minecraft_version")}")
 	implementation("net.fabricmc:fabric-loader:${project.property("loader_version")}")
 	implementation("net.fabricmc.fabric-api:fabric-api:${project.property("fabric_api_version")}")
 	compileOnly("com.terraformersmc:modmenu:${project.property("modmenu_version")}")
-	implementation(include("org.lwjgl:lwjgl-nanovg:$nanoVgVersion")!!)
-	runtimeOnly(include("org.lwjgl:lwjgl-nanovg:$nanoVgVersion:natives-windows")!!)
-	runtimeOnly(include("org.lwjgl:lwjgl-nanovg:$nanoVgVersion:natives-linux")!!)
-	runtimeOnly(include("org.lwjgl:lwjgl-nanovg:$nanoVgVersion:natives-macos")!!)
-	runtimeOnly(include("org.lwjgl:lwjgl-nanovg:$nanoVgVersion:natives-macos-arm64")!!)
 	testImplementation("org.junit.jupiter:junit-jupiter:5.10.3")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

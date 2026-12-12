@@ -22,6 +22,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.fabricmc.loader.api.FabricLoader;
@@ -39,6 +42,17 @@ public final class DrtConfigManager {
 	private static boolean primaryConfigMalformed;
 	private static long nextRollingBackupAtMillis;
 	private static long historyRevision;
+	private static final Object CONFIG_IO_LOCK = new Object();
+	private static final long OFFER_SAVE_INTERVAL_NANOS = 750_000_000L;
+	private static final ExecutorService OFFER_WRITER = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "DRT config writer");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private static long generation;
+	private static volatile long persistedGeneration;
+	private static long nextOfferSave;
+	private static Future<?> offerWrite;
 
 	private DrtConfigManager() {
 	}
@@ -132,12 +146,39 @@ public final class DrtConfigManager {
 	}
 
 	public static synchronized void save() {
-		rollBackupIfDue();
+		writeConfig(++generation, config);
+	}
+
+	/** Keep at most one in-flight snapshot. Changes during a write are coalesced on a later tick. */
+	public static synchronized void tickDeferredSaves() {
+		if (generation == persistedGeneration || (offerWrite != null && !offerWrite.isDone())) return;
+		long now = System.nanoTime();
+		if (nextOfferSave != 0 && now - nextOfferSave < 0) return;
+		nextOfferSave = now + OFFER_SAVE_INTERVAL_NANOS;
 		try {
-			AtomicJsonFileStore.writeCrashSafe(CONFIG_PATH, GSON, config, primaryConfigMalformed);
-			primaryConfigMalformed = false;
-		} catch (IOException e) {
-			DungeonRunTracker.LOGGER.error("[DRT] Failed to save config", e);
+			long revision = generation;
+			DrtConfig snapshot = config.snapshot();
+			offerWrite = OFFER_WRITER.submit(() -> writeConfig(revision, snapshot));
+		} catch (RuntimeException e) {
+			DungeonRunTracker.LOGGER.error("[DRT] Failed to snapshot pending config changes", e);
+		}
+	}
+
+	public static synchronized void flushDeferredSaves() {
+		if (generation != persistedGeneration) writeConfig(generation, config);
+	}
+
+	private static void writeConfig(long revision, DrtConfig snapshot) {
+		synchronized (CONFIG_IO_LOCK) {
+			if (revision <= persistedGeneration) return;
+			rollBackupIfDue();
+			try {
+				AtomicJsonFileStore.writeCrashSafe(CONFIG_PATH, GSON, snapshot, primaryConfigMalformed);
+				primaryConfigMalformed = false;
+				persistedGeneration = revision;
+			} catch (IOException | RuntimeException e) {
+				DungeonRunTracker.LOGGER.error("[DRT] Failed to save config; changes remain pending", e);
+			}
 		}
 	}
 
@@ -313,7 +354,7 @@ public final class DrtConfigManager {
 	public static synchronized boolean recordObservedChestOffer(String runSessionId, DungeonChestOffer incoming) {
 		if (ChestOfferPersistence.record(config, runSessionId, incoming)) {
 			historyRevision++;
-			save();
+			generation++;
 			return true;
 		}
 		return false;

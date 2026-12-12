@@ -49,6 +49,8 @@ public final class VyaddonsUpdateChecker {
 
 	private static CompletableFuture<List<Result>> pending;
 	private static boolean shown;
+	private static long hypixelJoinedAt;
+	private static final long NOTICE_DELAY_NANOS = Duration.ofSeconds(10).toNanos();
 
 	private VyaddonsUpdateChecker() {
 	}
@@ -77,12 +79,23 @@ public final class VyaddonsUpdateChecker {
 			))
 			.toList());
 		ClientTickEvents.END_CLIENT_TICK.register(VyaddonsUpdateChecker::tick);
+		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			hypixelJoinedAt = 0;
+			shown = false;
+		});
 	}
 
 	private static void tick(Minecraft client) {
-		if (shown || pending == null || !pending.isDone() || client.player == null || client.level == null || client.gui == null) {
+		var connection = client.getConnection();
+		var server = connection == null ? null : connection.getServerData();
+		if (server == null || !isHypixelHost(server.ip)) {
+			hypixelJoinedAt = 0;
 			return;
 		}
+		if (client.player == null || client.level == null || client.gui == null) return;
+		long now = System.nanoTime();
+		if (hypixelJoinedAt == 0) hypixelJoinedAt = now;
+		if (shown || pending == null || !pending.isDone() || now - hypixelJoinedAt < NOTICE_DELAY_NANOS) return;
 		shown = true;
 		for (Component line : buildLines(pending.join())) {
 			//? if >= 26.1 {
@@ -91,6 +104,12 @@ public final class VyaddonsUpdateChecker {
 			/*client.player.displayClientMessage(line, false);
 			*///?}
 		}
+	}
+
+	static boolean isHypixelHost(String serverAddress) {
+		if (serverAddress == null) return false;
+		String host = serverAddress.trim().toLowerCase(java.util.Locale.ROOT).replaceFirst(":\\d+$", "");
+		return host.equals("hypixel.net") || host.endsWith(".hypixel.net");
 	}
 
 	private static CompletableFuture<Map<String, String>> fetchLatestVersions() {

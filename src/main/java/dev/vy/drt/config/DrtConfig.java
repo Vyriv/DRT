@@ -5,7 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public final class DrtConfig {
+public final class DrtConfig implements Cloneable {
 	/** HUD overlay visibility. Does not disable tracking or onboarding. */
 	public boolean enabled = true;
 	/** When false, skip run detection, loot capture, and loot windows. */
@@ -75,5 +75,29 @@ public final class DrtConfig {
 		if (!statsSyncEnabled || statsSyncSinceEpochMillis > 0L) return false;
 		statsSyncSinceEpochMillis = nowMillis;
 		return true;
+	}
+	/** The writer must never read mutable collections owned by the game. */
+	DrtConfig snapshot() {
+		try {
+			DrtConfig copy = (DrtConfig) super.clone();
+			copy.floorRunCounts = new LinkedHashMap<>(floorRunCounts);
+			copy.floorRunTimeMs = new LinkedHashMap<>(floorRunTimeMs);
+			copy.runHistory = runHistory.stream().map(DungeonRunRecord::copy).toList();
+			copy.runCompletions = runCompletions.stream().map(DungeonRunCompletionRecord::copy).toList();
+			copy.pendingChestOffers = new LinkedHashMap<>();
+			pendingChestOffers.forEach((id, offers) -> copy.pendingChestOffers.put(id, offers.stream().map(DungeonChestOffer::copy).toList()));
+			copy.kuudraKeyShopCosts = new LinkedHashMap<>();
+			if (kuudraKeyShopCosts != null) kuudraKeyShopCosts.forEach((tier, original) -> {
+				if (original == null) return;
+				KuudraKeyShopCost cost = new KuudraKeyShopCost();
+				cost.coins = original.coins;
+				cost.seenAtMillis = original.seenAtMillis;
+				cost.materials = original.materials == null ? null : new LinkedHashMap<>(original.materials);
+				copy.kuudraKeyShopCosts.put(tier, cost);
+			});
+			return copy;
+		} catch (CloneNotSupportedException impossible) {
+			throw new AssertionError(impossible);
+		}
 	}
 }

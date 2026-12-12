@@ -36,7 +36,6 @@ public final class AtomicJsonFileStore {
 			}
 		}
 		moveReplacing(temp, path);
-		JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8));
 	}
 
 	public static Path backupPath(Path path) {
@@ -51,7 +50,8 @@ public final class AtomicJsonFileStore {
 			StandardOpenOption.TRUNCATE_EXISTING,
 			StandardOpenOption.WRITE
 		)) {
-			channel.write(ByteBuffer.wrap(bytes));
+			ByteBuffer buffer = ByteBuffer.wrap(bytes);
+			while (buffer.hasRemaining()) channel.write(buffer);
 			channel.force(true);
 		}
 	}

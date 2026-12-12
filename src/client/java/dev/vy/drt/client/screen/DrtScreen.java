@@ -285,7 +285,6 @@ public class DrtScreen extends Screen {
 
 		clickTargets.clear();
 		hoverTargets.clear();
-		RoundedUiRenderer.beginFrame(g, width, height, scale);
 		var pose = g.pose();
 		pose.pushMatrix();
 		pose.translate(width / 2.0F, height / 2.0F);
@@ -314,13 +313,10 @@ public class DrtScreen extends Screen {
 		}
 		if (activeTab == DrtNavTab.LOOT && lootContextMenu.open()) {
 			// Submit popup shapes separately, above the completed content pass and item/text layers.
-			RoundedUiRenderer.endFrame();
 			g.nextStratum();
-			RoundedUiRenderer.beginFrame(g, width, height, scale);
 			drawLootContextMenu(g, logicalMouseX, logicalMouseY);
 		}
 		drawHoveredTooltip(g, logicalMouseX, logicalMouseY);
-		RoundedUiRenderer.endFrame();
 		if (scale < 0.999F) {
 			int alpha = clamp((int) ((1.0F - animationProgress()) * 34.0F), 0, 34);
 			ThemePreviewDraw.fill(g, ox, oy, ox + winW, oy + winH, alpha << 24);
@@ -756,7 +752,7 @@ public class DrtScreen extends Screen {
 		for (long tickVal : geometry.yTicks) {
 			float gy = plotY + plotH - 1.0F - (float) ((tickVal - tickMin) * (plotH - 1) / (double) (tickMax - tickMin));
 			int lineCol = tickVal == 0L ? dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870) : dev.vy.drt.config.DrtTheme.color("chart.grid", 0x24323252);
-			RoundedUiRenderer.line(plotX, gy, plotX + plotW, gy, 1.0F, lineCol);
+			RoundedUiRenderer.line(g, plotX, gy, plotX + plotW, gy, 1.0F, lineCol);
 			String label = formatGraphTick(tickVal);
 			int textY = clamp((int) Math.round(gy - font.lineHeight / 2.0F), plotY - 4, plotY + plotH - font.lineHeight + 4);
 			ThemePreviewDraw.text(g, font, label, plotX - 6 - font.width(label), textY, dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED));
@@ -765,16 +761,16 @@ public class DrtScreen extends Screen {
 		if (overviewMetric == OverviewDashboardData.Metric.PROFIT_DAY || overviewMetric == OverviewDashboardData.Metric.RUN_PROFIT) {
 			drawOverviewBars(g, geometry, -1);
 		} else {
-			RoundedUiRenderer.graph(geometry.xs, geometry.ys, geometry.count, geometry.baseline,
+			RoundedUiRenderer.graph(g, geometry.xs, geometry.ys, geometry.count, geometry.baseline,
 				overviewMetric == OverviewDashboardData.Metric.RUNS, dev.vy.drt.config.DrtTheme.color("chart.line", 0xFF7887D6), dev.vy.drt.config.DrtTheme.color("chart.fill", 0x151E4B88));
 		}
 
 		// X-axis baseline & tick marks
-		RoundedUiRenderer.line(plotX, plotY + plotH, plotX + plotW, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x44444870));
-		RoundedUiRenderer.line(plotX, plotY + plotH, plotX, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
-		RoundedUiRenderer.line(plotX + plotW - 1, plotY + plotH, plotX + plotW - 1, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
+		RoundedUiRenderer.line(g, plotX, plotY + plotH, plotX + plotW, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x44444870));
+		RoundedUiRenderer.line(g, plotX, plotY + plotH, plotX, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
+		RoundedUiRenderer.line(g, plotX + plotW - 1, plotY + plotH, plotX + plotW - 1, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
 		if (plotW >= 240) {
-			RoundedUiRenderer.line(plotX + plotW / 2.0F, plotY + plotH, plotX + plotW / 2.0F, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
+			RoundedUiRenderer.line(g, plotX + plotW / 2.0F, plotY + plotH, plotX + plotW / 2.0F, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
 		}
 
 		drawOverviewXAxis(g, points, geometry, plotX, plotW, plotY + plotH + 4);
@@ -795,7 +791,7 @@ public class DrtScreen extends Screen {
 				float px = geometry.xs[index];
 				float py = geometry.ys[index];
 				if (overviewMetric == OverviewDashboardData.Metric.PROFIT_DAY || overviewMetric == OverviewDashboardData.Metric.RUN_PROFIT) drawOverviewBars(g, geometry, index);
-				RoundedUiRenderer.line(px, plotY, px, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.hoverGuide", 0x557E8DE8));
+				RoundedUiRenderer.line(g, px, plotY, px, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.hoverGuide", 0x557E8DE8));
 				RoundedUiRenderer.fill(g, Math.round(px) - 2, Math.round(py) - 2, 4, 4, 2, dev.vy.drt.config.DrtTheme.color("chart.hoverPoint", 0xCC8E9BE6));
 				hoverTargets.add(HoverTarget.bounded(plotX, plotY, dataW + 1, plotH, discreteGraphTooltip(point, index), x + 4, y + 3, w - 8, h - 6));
 			}
@@ -975,7 +971,7 @@ public class DrtScreen extends Screen {
 		long tickMin, long tickMax, int panelX, int panelY, int panelW, int panelH
 	) {
 		float hoverY = plotY + plotH - 1.0F - (float) ((hover.value - tickMin) * (plotH - 1) / (double) (tickMax - tickMin));
-		RoundedUiRenderer.line(mouseX + 0.5F, plotY, mouseX + 0.5F, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.hoverGuide", 0x667E8DE8));
+		RoundedUiRenderer.line(g, mouseX + 0.5F, plotY, mouseX + 0.5F, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.hoverGuide", 0x667E8DE8));
 		RoundedUiRenderer.fill(g, mouseX - 2, Math.round(hoverY) - 2, 4, 4, 2, dev.vy.drt.config.DrtTheme.color("chart.hoverPoint", 0xCC8E9BE6));
 		hoverTargets.add(HoverTarget.bounded(plotX, plotY, dataW + 1, plotH, graphTooltip(hover), panelX + 4, panelY + 3, panelW - 8, panelH - 6));
 	}
@@ -1354,7 +1350,7 @@ public class DrtScreen extends Screen {
 	private void drawRunsTimeline(GuiGraphicsExtractor g, RunsDashboardData.Snapshot data, int mouseX, int mouseY) {
 		int headerH = 20;
 		ThemePreviewDraw.text(g, font, "Runs (" + data.entries().size() + ")", runsListX + 8, DrtUiText.centeredTextY(font, runsListY, headerH), dev.vy.drt.config.DrtTheme.color("text.tableHeading", TEXT_MUTED));
-		RoundedUiRenderer.line(runsListX + 1, runsListY + headerH, runsListX + runsListW - 1, runsListY + headerH, 1, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
+		RoundedUiRenderer.line(g, runsListX + 1, runsListY + headerH, runsListX + runsListW - 1, runsListY + headerH, 1, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
 		int bodyY = runsListY + headerH + 1;
 		int bodyH = runsListH - headerH - 2;
 		int rowH = RunsPanelLayout.RUN_ROW_HEIGHT;
@@ -1413,7 +1409,7 @@ public class DrtScreen extends Screen {
 						? dev.vy.drt.config.DrtTheme.color("text.secondary", TEXT_SECONDARY) : profitColor(entry.realisedProfit()));
 				int separatorY = ry + rowH - 1;
 				if (separatorY >= bodyY && separatorY < bodyY + bodyH) {
-					RoundedUiRenderer.line(runsListX + 7, separatorY, runsListX + runsListW - 7, separatorY, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x242D2D50));
+					RoundedUiRenderer.line(g, runsListX + 7, separatorY, runsListX + runsListW - 7, separatorY, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x242D2D50));
 				}
 				int index = i;
 				addClippedClickTarget(runsListX + 1, ry, runsListW - 2, rowH, bodyY, bodyH, 0,
@@ -1527,7 +1523,7 @@ public class DrtScreen extends Screen {
 			ThemePreviewDraw.text(g, font, shownStatus, x + w - pad - font.width(shownStatus), metaY, dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED));
 			hoverTargets.add(new HoverTarget(x + w - pad - font.width(shownStatus), metaY - 3, font.width(shownStatus), 15, recoveryStatus));
 		}
-		RoundedUiRenderer.line(contentX, separatorY, x + w - pad, separatorY, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
+		RoundedUiRenderer.line(g, contentX, separatorY, x + w - pad, separatorY, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
 
 		boolean wrapSummary = false;
 		if (purchase != null) {
@@ -1573,7 +1569,7 @@ public class DrtScreen extends Screen {
 		int analyticsH = RunsPanelLayout.analyticsHeight(h, partyOffset);
 		int partyY = y + partyOffset;
 		int partyH = RunsPanelLayout.partyHeight(h, partyOffset, analyticsH);
-		RoundedUiRenderer.line(contentX, partyY - 4, x + w - pad, partyY - 4, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x343D426B));
+		RoundedUiRenderer.line(g, contentX, partyY - 4, x + w - pad, partyY - 4, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x343D426B));
 		drawRunParty(g, entry, data, contentX, partyY, contentW, partyH, mouseX, mouseY);
 
 		if (analyticsH <= 0) return;
@@ -1630,7 +1626,7 @@ public class DrtScreen extends Screen {
 		List<RunsDashboardData.Entry> timed = entries.stream().filter(entry -> RunHistoryLinks.runTime(entry.completion()) != null).toList();
 		int graphX = x + 48;
 		int graphW = Math.max(20, w - 52);
-		RoundedUiRenderer.line(graphX, y + h, graphX + graphW, y + h, 1, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x553D426B));
+		RoundedUiRenderer.line(g, graphX, y + h, graphX + graphW, y + h, 1, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x553D426B));
 		if (timed.size() < 2) {
 			ThemePreviewDraw.text(g, font, "Insufficient exact durations (n=" + timed.size() + ")", graphX + 4, y + 8, dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED));
 			return;
@@ -1648,7 +1644,7 @@ public class DrtScreen extends Screen {
 			long value = RunHistoryLinks.runTime(entry.completion()).millis();
 			float nx = graphX + i * graphW / (float) Math.max(1, shown.size() - 1);
 			float ny = y + h - (value - min) * h / (float) (max - min);
-			if (i > 0) RoundedUiRenderer.line(px, py, nx, ny, 1.25F, dev.vy.drt.config.DrtTheme.color("chart.line", 0xFF747CB8));
+			if (i > 0) RoundedUiRenderer.line(g, px, py, nx, ny, 1.25F, dev.vy.drt.config.DrtTheme.color("chart.line", 0xFF747CB8));
 			RoundedUiRenderer.fill(g, (int) nx - 1, (int) ny - 1, 3, 3, 1, dev.vy.drt.config.DrtTheme.color("text.accent", 0xFF9CA8FF));
 			if (contains((int) nx - 4, (int) ny - 4, 8, 8, mouseX, mouseY)) hoverTargets.add(new HoverTarget(
 				(int) nx - 4, (int) ny - 4, 8, 8, formatOverviewDate(entry.completion().completedAtEpochMillis)
@@ -1667,7 +1663,7 @@ public class DrtScreen extends Screen {
 			.filter(point -> point.score().known()).toList();
 		int graphX = x + 48;
 		int graphW = Math.max(20, w - 52);
-		RoundedUiRenderer.line(graphX, y + h, graphX + graphW, y + h, 1, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x553D426B));
+		RoundedUiRenderer.line(g, graphX, y + h, graphX + graphW, y + h, 1, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x553D426B));
 		if (points.isEmpty()) {
 			ThemePreviewDraw.text(g, font, "No score or grade data", graphX + 4, y + 8, dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED));
 			return;
@@ -1684,7 +1680,7 @@ public class DrtScreen extends Screen {
 			ScorePoint point = shown.get(i);
 			float nx = graphX + i * graphW / (float) Math.max(1, shown.size() - 1);
 			float ny = y + h - (point.score().value() - min) * h / (float) (max - min);
-			if (i > 0) RoundedUiRenderer.line(px, py, nx, ny, 1, dev.vy.drt.config.DrtTheme.color("chart.scoreLine", 0xFF596078));
+			if (i > 0) RoundedUiRenderer.line(g, px, py, nx, ny, 1, dev.vy.drt.config.DrtTheme.color("chart.scoreLine", 0xFF596078));
 			int color = point.score().actual() ? dev.vy.drt.config.DrtTheme.color("chart.actual", 0xFF78D59B) : dev.vy.drt.config.DrtTheme.color("chart.inferred", 0xFFC79BE8);
 			RoundedUiRenderer.fill(g, (int) nx - 2, (int) ny - 2, 4, 4, 1, color);
 			if (contains((int) nx - 4, (int) ny - 4, 8, 8, mouseX, mouseY)) hoverTargets.add(new HoverTarget(
@@ -1777,8 +1773,8 @@ public class DrtScreen extends Screen {
 		int plotBottom = y + h - 9;
 		int plotW = Math.max(30, plotRight - plotX);
 		int plotH = Math.max(12, plotBottom - plotY);
-		RoundedUiRenderer.line(plotX, plotBottom, plotRight, plotBottom, 1, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x553D426B));
-		RoundedUiRenderer.line(plotX, plotY, plotX, plotBottom, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
+		RoundedUiRenderer.line(g, plotX, plotBottom, plotRight, plotBottom, 1, dev.vy.drt.config.DrtTheme.color("chart.axis", 0x553D426B));
+		RoundedUiRenderer.line(g, plotX, plotY, plotX, plotBottom, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
 		if (timed.size() >= 2) {
 			long min = timed.stream().mapToLong(entry -> RunHistoryLinks.runTime(entry.completion()).millis()).min().orElse(0L);
 			long max = timed.stream().mapToLong(entry -> RunHistoryLinks.runTime(entry.completion()).millis()).max().orElse(min + 1L);
@@ -1793,7 +1789,7 @@ public class DrtScreen extends Screen {
 				long value = RunHistoryLinks.runTime(timed.get(i).completion()).millis();
 				float nx = plotX + (i - start) * plotW / (float) Math.max(1, timed.size() - start - 1);
 				float ny = plotBottom - (value - min) * plotH / (float) (max - min);
-				if (i > start) RoundedUiRenderer.line(px, py, nx, ny, 1.25F, dev.vy.drt.config.DrtTheme.color("chart.line", 0xFF747CB8));
+				if (i > start) RoundedUiRenderer.line(g, px, py, nx, ny, 1.25F, dev.vy.drt.config.DrtTheme.color("chart.line", 0xFF747CB8));
 				if (contains((int) nx - 3, (int) ny - 3, 6, 6, mouseX, mouseY)) {
 					hoverTargets.add(new HoverTarget((int) nx - 4, (int) ny - 4, 8, 8,
 						formatOverviewDate(timed.get(i).completion().completedAtEpochMillis) + " | " + RunHistoryLinks.formatRunTime(value)));
@@ -1806,7 +1802,7 @@ public class DrtScreen extends Screen {
 		if (!showGrades) return;
 		int gradeX = x + timeW + 8;
 		int gradeW = Math.max(30, x + w - gradeX - 7);
-		RoundedUiRenderer.line(gradeX - 7, y + 7, gradeX - 7, y + h - 7, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
+		RoundedUiRenderer.line(g, gradeX - 7, y + 7, gradeX - 7, y + h - 7, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
 		ThemePreviewDraw.text(g, font, "Grades", gradeX, y + 5, dev.vy.drt.config.DrtTheme.color("text.sectionTitle", TEXT_MUTED));
 		Map<String, Long> gradeCounts = floorEntries.stream().collect(java.util.stream.Collectors.groupingBy(
 			entry -> entry.completion().grade == null ? "" : entry.completion().grade.toUpperCase(Locale.ROOT),
@@ -1849,7 +1845,7 @@ public class DrtScreen extends Screen {
 		}
 		int leftW = RunsPanelLayout.partyWidth(w, widestMember);
 		int dividerX = x + leftW;
-		RoundedUiRenderer.line(dividerX, y + 2, dividerX, y + h - 2, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
+		RoundedUiRenderer.line(g, dividerX, y + 2, dividerX, y + h - 2, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
 		g.enableScissor(x, y, dividerX, y + h);
 		ThemePreviewDraw.text(g, font, "Party", x + 7, y + 1, dev.vy.drt.config.DrtTheme.color("text.sectionTitle", TEXT_PRIMARY), true);
 		int py = y + RunsPanelLayout.PARTY_LIST_TOP;
@@ -1956,7 +1952,7 @@ public class DrtScreen extends Screen {
 			sy = drawTimedStatsGroup(g, x, sy, statsW, rowStep, entry.completion().floor, pbLabels, pbValues,
 				new Long[] {floor == null ? null : floor.fastestTimeMs(), floor == null ? null : floor.fastestSPlusTimeMs()});
 			sy += 4;
-			RoundedUiRenderer.line(x, sy - 4, x + w - 4, sy - 4, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
+			RoundedUiRenderer.line(g, x, sy - 4, x + w - 4, sy - 4, 1, dev.vy.drt.config.DrtTheme.color("separator", 0x443D426B));
 			ThemePreviewDraw.text(g, font, "Classes", x, sy, dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED));
 			sy += rowStep;
 			drawDungeonClassGrid(g, x, sy, w - 4, rowStep,
@@ -2228,7 +2224,7 @@ public class DrtScreen extends Screen {
 			g.disableScissor();
 		}
 
-		if (settingsDropdown != SettingsDropdown.NONE) beginSettingsPopupLayer(g);
+		if (settingsDropdown != SettingsDropdown.NONE) g.nextStratum();
 		drawSettingsDropdownMenu(g, mouseX, mouseY);
 		if (!settingsStatus.isBlank() && System.currentTimeMillis() < settingsStatusUntil) {
 			String shown = font.plainSubstrByWidth(settingsStatus, contentW / 2);
@@ -2288,7 +2284,7 @@ public class DrtScreen extends Screen {
 			int textY = DrtUiText.centeredTextY(font, rowY, OverlayToolbarLayout.ROW_HEIGHT);
 			if (i > 0 && i < 3 && placements.get(i - 1).row() == placement.row()) {
 				int sepX = gx - OverlayToolbarLayout.GROUP_GAP / 2;
-				RoundedUiRenderer.line(sepX, rowY + 6, sepX, rowY + OverlayToolbarLayout.ROW_HEIGHT - 6, 1, separatorColor);
+				RoundedUiRenderer.line(g, sepX, rowY + 6, sepX, rowY + OverlayToolbarLayout.ROW_HEIGHT - 6, 1, separatorColor);
 			}
 			switch (i) {
 				case 0 -> {
@@ -2453,7 +2449,7 @@ public class DrtScreen extends Screen {
 			g.disableScissor();
 		}
 
-		if (settingsDropdown != SettingsDropdown.NONE) beginSettingsPopupLayer(g);
+		if (settingsDropdown != SettingsDropdown.NONE) g.nextStratum();
 		drawSettingsDropdownMenu(g, mouseX, mouseY);
 		if (!settingsStatus.isBlank() && System.currentTimeMillis() < settingsStatusUntil) {
 			String shown = font.plainSubstrByWidth(settingsStatus, contentW / 2);
@@ -2464,17 +2460,6 @@ public class DrtScreen extends Screen {
 	// The Overlay tab reuses the Settings rows, including the HUD Display dropdown.
 	private boolean settingsDropdownOpen() {
 		return (activeTab == DrtNavTab.SETTINGS || activeTab == DrtNavTab.OVERLAY) && settingsDropdown != SettingsDropdown.NONE;
-	}
-
-	private void beginSettingsPopupLayer(GuiGraphicsExtractor g) {
-		var pose = g.pose();
-		pose.popMatrix();
-		float scale = openingScale();
-		RoundedUiRenderer.beginFrame(g, width, height, scale);
-		pose.pushMatrix();
-		pose.translate(width / 2.0F, height / 2.0F);
-		pose.scale(scale);
-		pose.translate(-width / 2.0F, -height / 2.0F);
 	}
 
 	private static final int SETTINGS_SECTION_H = SettingsLayout.SECTION_HEIGHT;
@@ -2648,7 +2633,7 @@ public class DrtScreen extends Screen {
 		boolean hovered = contains(x, y, w, settingsRowHeight, mouseX, mouseY);
 		if (hovered) RoundedUiRenderer.fill(g, x, y, w, settingsRowHeight, 4, dev.vy.drt.config.DrtTheme.color("row.hover", 0xFF1A1A2D));
 		if (y > settingsSectionFirstRowY) {
-			RoundedUiRenderer.line(x + 4, y, x + w - 4, y, 1, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
+			RoundedUiRenderer.line(g, x + 4, y, x + w - 4, y, 1, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
 		}
 		ThemePreviewDraw.text(g, font, label, x + 4, DrtUiText.centeredTextY(font, y, settingsRowHeight),
 			dev.vy.drt.config.DrtTheme.color("text.primary", TEXT_PRIMARY));
@@ -2733,8 +2718,8 @@ public class DrtScreen extends Screen {
 	private void drawSettingsChevron(GuiGraphicsExtractor g, int centerX, int centerY, boolean open, int color) {
 		int tipY = open ? centerY - 2 : centerY + 2;
 		int edgeY = open ? centerY + 1 : centerY - 1;
-		RoundedUiRenderer.line(centerX - 3, edgeY, centerX, tipY, 1, color);
-		RoundedUiRenderer.line(centerX, tipY, centerX + 3, edgeY, 1, color);
+		RoundedUiRenderer.line(g, centerX - 3, edgeY, centerX, tipY, 1, color);
+		RoundedUiRenderer.line(g, centerX, tipY, centerX + 3, edgeY, 1, color);
 	}
 
 	private int drawSettingsStepperRow(GuiGraphicsExtractor g, int mouseX, int mouseY, int x, int y, int w,
@@ -3063,7 +3048,7 @@ public class DrtScreen extends Screen {
 		drawHeaderStat(g, x + colW * 3, headerY, colW, "ROI", roiStr, incomplete ? 0xFFFFB45C : profitColor(profit));
 		for (int i = 1; i < 4; i++) {
 			int separatorX = x + colW * i;
-			RoundedUiRenderer.line(separatorX, headerY + 6, separatorX, headerY + HEADER_H - 6, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", 0x442D2D50));
+			RoundedUiRenderer.line(g, separatorX, headerY + 6, separatorX, headerY + HEADER_H - 6, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", 0x442D2D50));
 		}
 		hoverTargets.add(new HoverTarget(x, headerY, colW, HEADER_H, "Exact cost: " + formatExactCoins(cost)));
 		hoverTargets.add(new HoverTarget(x + colW, headerY, colW, HEADER_H,
@@ -3085,7 +3070,7 @@ public class DrtScreen extends Screen {
 	private void drawSectionLabels(GuiGraphicsExtractor g, int sectionY) {
 		int sectionH = SECTION_H;
 		roundedPanel(g, listX, sectionY, listW, sectionH + listH, 4, dev.vy.drt.config.DrtTheme.color("panel.background", PANEL_BG), dev.vy.drt.config.DrtTheme.color("panel.border", PANEL_BORDER));
-		RoundedUiRenderer.line(listX + 1, sectionY + sectionH, listX + listW - 1, sectionY + sectionH, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
+		RoundedUiRenderer.line(g, listX + 1, sectionY + sectionH, listX + listW - 1, sectionY + sectionH, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
 		String runsText = lootSearchBuffer.isBlank()
 			? (selectedTab == null ? "All" : selectedTab.name()) + " Runs (" + tabHistory.size() + ")"
 			: "Matching Runs (" + tabHistory.size() + ")";
@@ -3094,7 +3079,7 @@ public class DrtScreen extends Screen {
 
 		int tableY = sectionY;
 		roundedPanel(g, tableX, tableY, tableW, sectionH + lootPanelH(), 4, dev.vy.drt.config.DrtTheme.color("panel.background", PANEL_BG), dev.vy.drt.config.DrtTheme.color("panel.border", PANEL_BORDER));
-		RoundedUiRenderer.line(tableX + 1, tableY + sectionH, tableX + tableW - 1, tableY + sectionH, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
+		RoundedUiRenderer.line(g, tableX + 1, tableY + sectionH, tableX + tableW - 1, tableY + sectionH, 1.0F, dev.vy.drt.config.DrtTheme.color("separator", PANEL_BORDER));
 
 		String lootText;
 		int lootColor = dev.vy.drt.config.DrtTheme.color("text.tableHeading", TEXT_MUTED);

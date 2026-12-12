@@ -2,7 +2,6 @@ package dev.vy.drt.client;
 
 import dev.vy.drt.DungeonRunTracker;
 import dev.vy.drt.client.cosmetics.DrtCosmetics;
-import dev.vy.drt.client.render.DrtNvgSpecialRenderer;
 import dev.vy.drt.client.screen.DrtNavTab;
 import dev.vy.drt.client.screen.DrtOnboardingScreen;
 import dev.vy.drt.client.screen.DrtScreen;
@@ -19,7 +18,6 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 //? if >= 26.1 {
-import net.fabricmc.fabric.api.client.rendering.v1.PictureInPictureRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 //? } else {
@@ -48,12 +46,12 @@ public final class DrtClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
-		registerNvgRenderer();
 		DrtConfigManager.setAccountUuidSupplier(DrtAccount::currentUuid);
 		tracker = new DungeonRunTrackerFeature();
 		tracker.applyConfig(DrtConfigManager.getConfig());
 		DrtCosmetics.initialize();
 		VyaddonsUpdateChecker.initialize();
+		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> DrtConfigManager.flushDeferredSaves());
 
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.INIT.register((handler, client) -> dev.vy.drt.client.sync.auth.DrtSessionAuth.onPlayInit(handler));
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> dev.vy.drt.client.sync.auth.DrtSessionAuth.onPlayReady(handler));
@@ -64,6 +62,7 @@ public final class DrtClient implements ClientModInitializer {
 			}
 
 			tracker.tick(client);
+			DrtConfigManager.tickDeferredSaves();
 			DrtActivityPinger.tick(client);
 			DrtStatsSync.tick(client);
 
@@ -211,18 +210,6 @@ public final class DrtClient implements ClientModInitializer {
 		});
 
 		DungeonRunTracker.LOGGER.info("[DRT] Client initialized for {}", DungeonRunTracker.version());
-	}
-
-	private static void registerNvgRenderer() {
-		try {
-			//? if >=26.2 {
-			PictureInPictureRendererRegistry.register(context -> new DrtNvgSpecialRenderer());
-			//?} else {
-			/*PictureInPictureRendererRegistry.register(context -> new DrtNvgSpecialRenderer(context.bufferSource()));
-			*///?}
-		} catch (RuntimeException | LinkageError exception) {
-			DungeonRunTracker.LOGGER.error("Failed to register DRT GUI vector renderer", exception);
-		}
 	}
 
 	/** Used by mixin to skip vanilla AbstractContainerScreen extract when Fancy Menu owns the UI. */

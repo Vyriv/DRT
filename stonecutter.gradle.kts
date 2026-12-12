@@ -8,13 +8,12 @@ stonecutter active "26.1.2"
 
 stonecutter parameters {
 	replacements {
-		// SDL input and RenderPearl replaced the GLFW/Blaze3D APIs in 26.3.
+		// SDL input replaced the GLFW APIs in 26.3.
 		string(current.parsed >= "26.3") {
 			replace("extends Screen {", "extends dev.vy.drt.client.compat.SdlScreen {")
 			replace("org.lwjgl.glfw.GLFW", "dev.vy.drt.client.compat.GLFW")
 			replace("event.button()", "dev.vy.drt.client.compat.SdlCompat.mouseButton(event.button())")
 			replace("Util.getPlatform().openUri(", "dev.vy.drt.client.compat.SdlCompat.openUri(")
-			replace("com.mojang.blaze3d.opengl.", "com.mojang.renderpearl.backend.opengl.")
 		}
 		string(current.parsed < "26.1") {
 			replace("ClientCommands", "ClientCommandManager")
