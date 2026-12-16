@@ -92,69 +92,75 @@ public final class LootHistoryProjection {
 		List<DungeonRunCompletionRecord> completions) {
 		List<DungeonRunRecord> purchased = purchasedHistory == null ? List.of() : purchasedHistory;
 		List<DungeonRunCompletionRecord> completionList = completions == null ? List.of() : completions;
-		Map<String, DungeonRunCompletionRecord> completionByRun = new LinkedHashMap<>();
-		for (DungeonRunCompletionRecord completion : completionList) {
-			if (completion != null && completion.runSessionId != null && !completion.runSessionId.isBlank()) {
-				completionByRun.putIfAbsent(completion.runSessionId, completion);
-			}
-		}
+		Map<DungeonRunRecord, RunHistoryLinks.Link> links = RunHistoryLinks.resolve(purchased, completionList);
+		FloorRunNumbering numbers = FloorRunNumbering.build(completionList, purchased, links);
+		return projectRuns(purchased, completionList, links, numbers);
+	}
 
-		Map<String, Builder> builders = new LinkedHashMap<>();
+	public static List<RunEntry> projectRuns(List<DungeonRunRecord> purchased, List<DungeonRunCompletionRecord> completionList,
+		Map<DungeonRunRecord, RunHistoryLinks.Link> links, FloorRunNumbering numbers) {
+		Map<DungeonRunCompletionRecord, Builder> builders = new java.util.IdentityHashMap<>();
+		List<Builder> allBuilders = new ArrayList<>();
 		int unlinkedIndex = 0;
 		for (DungeonRunRecord record : purchased) {
 			if (record == null) continue;
-			String runId = linkedRunId(record, completionByRun);
-			DungeonRunCompletionRecord owner = completionByRun.get(runId);
-			String runKey = runId.isBlank() ? "record:" + stableRecordId(record, unlinkedIndex++) : completionKey(owner);
-			builders.computeIfAbsent(runKey, ignored -> new Builder(runKey, completionByRun.get(runId))).addRealised(record);
+			RunHistoryLinks.Link link = links.get(record);
+			DungeonRunCompletionRecord owner = link != null && link.linked() ? link.completion() : null;
+			Builder builder = builders.get(owner);
+			if (builder == null) {
+				String runKey = owner == null ? "record:" + stableRecordId(record, unlinkedIndex++) : completionKey(owner);
+				builder = new Builder(runKey, owner);
+				if (owner != null) builders.put(owner, builder);
+				allBuilders.add(builder);
+			}
+			builder.addRealised(record);
 		}
 
 		for (DungeonRunCompletionRecord completion : completionList) {
-			if (completion == null || completion.runSessionId == null || completion.runSessionId.isBlank()
-				|| completion.chestOffers == null) continue;
-			String runKey = completionKey(completion);
-			Builder builder = builders.get(runKey);
+			if (completion == null || completion.chestOffers == null) continue;
+			Builder builder = builders.get(completion);
 			for (DungeonChestOffer offer : completion.chestOffers) {
 				if (offer == null || offer.lootEntries == null || offer.lootEntries.isEmpty()) continue;
 				if (builder == null) {
-					builder = new Builder(runKey, completion);
-					builders.put(runKey, builder);
+					builder = new Builder(completionKey(completion), completion);
+					builders.put(completion, builder);
+					allBuilders.add(builder);
 				}
 				builder.addOffer(completion, offer);
 			}
 		}
 
 		List<RunEntry> entries = new ArrayList<>();
-		for (Builder builder : builders.values()) {
+		for (Builder builder : allBuilders) {
 			entries.addAll(builder.buildRows());
 		}
-		entries.sort(Comparator.comparingInt((RunEntry entry) -> entry.representative().chestNumber).reversed()
-			.thenComparing(Comparator.comparingLong((RunEntry entry) -> entry.representative().timestampEpochMillis).reversed()));
+		entries.sort(Comparator.comparingLong(LootHistoryProjection::runTimestamp).reversed()
+			.thenComparing(Comparator.comparingInt((RunEntry entry) -> numbers.forLootEntry(entry).ordinal()).reversed())
+			.thenComparing(Comparator.comparingLong((RunEntry entry) -> entry.representative().timestampEpochMillis).reversed())
+			.thenComparing(Comparator.comparingInt((RunEntry entry) -> entry.representative().chestNumber).reversed()));
 		return entries;
 	}
 
-	/** UI identity follows the persisted completion ID, with a session fallback only for unmigrated data. */
+	private static long runTimestamp(RunEntry entry) {
+		return entry.completion() == null ? entry.representative().timestampEpochMillis : entry.completion().completedAtEpochMillis;
+	}
+
+	/** A selection key scoped to the owner and occurrence, with no changes to stored identifiers. */
 	public static String completionKey(DungeonRunCompletionRecord completion) {
 		if (completion == null) return "";
-		return completion.completionId != null && !completion.completionId.isBlank()
-			? "completion:" + completion.completionId
-			: "run:" + completion.runSessionId;
+		return "completion:" + completion.playerUuid + "|" + completion.completionId + "|" + completion.runSessionId
+			+ "|" + completion.floor + "|" + completion.completedAtEpochMillis + "|" + completion.completionFingerprint;
 	}
 
 	public static boolean isOfferRecord(DungeonRunRecord record) {
 		return record != null && record.commitFingerprint != null && record.commitFingerprint.startsWith(OFFER_VIEW_PREFIX);
 	}
 
-	private static String linkedRunId(DungeonRunRecord record, Map<String, DungeonRunCompletionRecord> completions) {
-		if (record.linkedRunId != null && completions.containsKey(record.linkedRunId)) return record.linkedRunId;
-		if (record.runSessionId != null && completions.containsKey(record.runSessionId)) return record.runSessionId;
-		return "";
-	}
-
 	private static String stableRecordId(DungeonRunRecord record, int index) {
-		if (record.recordId != null && !record.recordId.isBlank()) return record.recordId;
-		if (record.commitFingerprint != null && !record.commitFingerprint.isBlank()) return record.commitFingerprint;
-		return index + ":" + record.timestampEpochMillis + ":" + record.chestTitle;
+		String id = record.recordId;
+		if (id == null || id.isBlank()) id = record.commitFingerprint;
+		if (id == null || id.isBlank()) id = Integer.toString(index);
+		return record.playerUuid + "|" + id + "|" + record.timestampEpochMillis + "|" + record.chestNumber;
 	}
 
 	private static DungeonRunRecord offerViewRecord(DungeonRunCompletionRecord completion, DungeonChestOffer offer) {

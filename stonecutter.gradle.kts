@@ -4,7 +4,7 @@ plugins {
 	id("net.fabricmc.fabric-loom-remap") version "1.16-SNAPSHOT" apply false
 }
 
-stonecutter active "26.1.2"
+stonecutter active "26.2"
 
 stonecutter parameters {
 	replacements {
@@ -55,9 +55,9 @@ stonecutter parameters {
 
 		// Mojang split screen/HUD ownership off Minecraft in 26.2: Minecraft#screen
 		// and Minecraft#setScreen are gone, replaced by Gui#screen()/Gui#setScreen,
-		// and Gui#getTabList() moved to Gui#hud#getTabList(). Canonical source
-		// (26.1.2) still targets the old Minecraft-owned API, so only 26.2 needs
-		// the swap. Regex (not string()) because "client.screen" is also a plain
+		// and Gui#getTabList() moved to Gui#hud#getTabList(). Canonical source uses
+		// the 26.2 API. The older variant needs the reverse replacements.
+		// Regex (not string()) because "client.screen" is also a plain
 		// substring of every "dev.vy.drt.client.screen" package/import path; the
 		// negative lookbehind keeps it from matching there.
 		regex(current.parsed >= "26.2") {
@@ -76,6 +76,10 @@ stonecutter parameters {
 			replace(
 				"client\\.gui\\.getTabList\\(\\)" to "client.gui.hud.getTabList()",
 				"client\\.gui\\.hud\\.getTabList\\(\\)" to "client.gui.getTabList()"
+			)
+			replace(
+				"mc\\.gui\\.getChat\\(\\)" to "mc.gui.hud.getChat()",
+				"mc\\.gui\\.hud\\.getChat\\(\\)" to "mc.gui.getChat()"
 			)
 
 			// 26.2 also collapsed the 16 per-color *_STAINED_GLASS_PANE item

@@ -39,41 +39,76 @@ public final class RunHistoryLinks {
 	public record RunTime(long millis, TimeSource source) {
 	}
 
+	private record Session(String owner, String id) {}
+
 	private RunHistoryLinks() {
 	}
 
 	public static Map<DungeonRunRecord, Link> resolve(List<DungeonRunRecord> history, List<DungeonRunCompletionRecord> completions) {
-		Map<String, DungeonRunCompletionRecord> bySession = new HashMap<>();
-		Set<String> duplicateSessions = new HashSet<>();
-		Map<String, DungeonRunCompletionRecord> manualByFingerprint = new HashMap<>();
+		Map<Session, DungeonRunCompletionRecord> bySession = new HashMap<>();
+		Set<Session> duplicateSessions = new HashSet<>();
+		Map<String, DungeonRunCompletionRecord> uniqueSessions = new HashMap<>();
+		Set<String> ambiguousSessions = new HashSet<>();
+		Map<Session, DungeonRunCompletionRecord> manualByFingerprint = new HashMap<>();
+		Set<Session> duplicateManualFingerprints = new HashSet<>();
+		Map<String, DungeonRunCompletionRecord> uniqueManualFingerprints = new HashMap<>();
+		Set<String> ambiguousManualFingerprints = new HashSet<>();
 		for (DungeonRunCompletionRecord completion : completions == null ? List.<DungeonRunCompletionRecord>of() : completions) {
 			if (completion == null) continue;
 			String session = completion.runSessionId == null ? "" : completion.runSessionId;
-			if (!session.isBlank() && bySession.putIfAbsent(session, completion) != null) duplicateSessions.add(session);
+			if (!session.isBlank()) {
+				Session key = new Session(completion.playerUuid, session);
+				if (bySession.putIfAbsent(key, completion) != null) duplicateSessions.add(key);
+				if (uniqueSessions.putIfAbsent(session, completion) != null) ambiguousSessions.add(session);
+			}
 			String fingerprint = completion.completionFingerprint == null ? "" : completion.completionFingerprint;
-			if (fingerprint.startsWith("manual|")) manualByFingerprint.putIfAbsent(fingerprint, completion);
+			if (fingerprint.startsWith("manual|")) {
+				Session key = new Session(completion.playerUuid, fingerprint);
+				if (manualByFingerprint.putIfAbsent(key, completion) != null) duplicateManualFingerprints.add(key);
+				if (uniqueManualFingerprints.putIfAbsent(fingerprint, completion) != null) ambiguousManualFingerprints.add(fingerprint);
+			}
 		}
 		duplicateSessions.forEach(bySession::remove);
+		ambiguousSessions.forEach(uniqueSessions::remove);
+		duplicateManualFingerprints.forEach(manualByFingerprint::remove);
+		ambiguousManualFingerprints.forEach(uniqueManualFingerprints::remove);
 
 		List<DungeonRunRecord> records = history == null ? List.of() : history;
-		Map<String, List<DungeonRunRecord>> legacyBySession = new HashMap<>();
+		Map<Session, List<DungeonRunRecord>> legacyBySession = new HashMap<>();
 		for (DungeonRunRecord record : records) {
 			if (record == null || record.runLinkSource != null) continue;
-			legacyBySession.computeIfAbsent(nullToEmpty(record.runSessionId), key -> new ArrayList<>()).add(record);
+			legacyBySession.computeIfAbsent(new Session(record.playerUuid, nullToEmpty(record.runSessionId)),
+				key -> new ArrayList<>()).add(record);
 		}
 
 		Map<DungeonRunRecord, Link> out = new IdentityHashMap<>();
 		for (DungeonRunRecord record : records) {
 			if (record == null) continue;
-			out.put(record, record.runLinkSource != null
-				? storedLink(record, bySession)
-				: legacyLink(record, bySession, manualByFingerprint, legacyBySession));
+			String id = record.runLinkSource != null ? record.linkedRunId : record.runSessionId;
+			DungeonRunCompletionRecord owner = bySession.get(new Session(record.playerUuid, id));
+			if (owner == null) {
+				DungeonRunCompletionRecord unique = uniqueSessions.get(id);
+				if (unique != null && (record.playerUuid == null || unique.playerUuid == null)) owner = unique;
+			}
+			Link link = record.runLinkSource != null
+				? storedLink(record, owner, bySession.values())
+				: legacyLink(record, owner, manualByFingerprint, uniqueManualFingerprints, legacyBySession);
+			if (link.linked() && !sameFloor(record.floor, link.completion().floor)) {
+				link = Link.none("Chest floor differs from the run");
+			}
+			if (link.linked() && (record.debugImported || link.completion().debugImported)
+				&& ((!record.debugImported && link.completion().debugImported)
+					|| !java.util.Objects.equals(record.playerUuid, link.completion().playerUuid))) {
+				link = Link.none("Debug history belongs to a different account or capture");
+			}
+			out.put(record, link);
 		}
 		rejectOverfullRuns(out);
 		return out;
 	}
 
-	private static Link storedLink(DungeonRunRecord record, Map<String, DungeonRunCompletionRecord> bySession) {
+	private static Link storedLink(DungeonRunRecord record, DungeonRunCompletionRecord completion,
+		java.util.Collection<DungeonRunCompletionRecord> candidates) {
 		Source source = switch (record.runLinkSource) {
 			case DungeonRunRecord.LINK_LIVE -> Source.LIVE;
 			case DungeonRunRecord.LINK_CROESUS_UNIQUE -> Source.CROESUS_UNIQUE;
@@ -81,10 +116,9 @@ public final class RunHistoryLinks {
 			default -> Source.NONE;
 		};
 		if (source == Source.NONE) {
-			Link reattached = replacementSessionLink(record, bySession.values());
+			Link reattached = record.debugImported ? null : replacementSessionLink(record, candidates);
 			return reattached == null ? Link.none("Recorded without a provable run") : reattached;
 		}
-		DungeonRunCompletionRecord completion = bySession.get(nullToEmpty(record.linkedRunId));
 		if (completion == null) return Link.none("Linked run is no longer recorded");
 		return new Link(source, completion.runSessionId, completion, null);
 	}
@@ -95,6 +129,7 @@ public final class RunHistoryLinks {
 		DungeonRunCompletionRecord match = null;
 		for (DungeonRunCompletionRecord completion : completions) {
 			if (completion == null || !instance.equals(trackingInstance(completion.runSessionId))) continue;
+			if (record.playerUuid != null && completion.playerUuid != null && !record.playerUuid.equals(completion.playerUuid)) continue;
 			if (!sameFloor(record.floor, completion.floor)) continue;
 			long age = record.timestampEpochMillis - completion.completedAtEpochMillis;
 			if (age < 0L || age > RECENT_REATTACH_WINDOW_MS) continue;
@@ -117,16 +152,18 @@ public final class RunHistoryLinks {
 	 */
 	private static Link legacyLink(
 		DungeonRunRecord record,
-		Map<String, DungeonRunCompletionRecord> bySession,
-		Map<String, DungeonRunCompletionRecord> manualByFingerprint,
-		Map<String, List<DungeonRunRecord>> legacyBySession
+		DungeonRunCompletionRecord completion,
+		Map<Session, DungeonRunCompletionRecord> manualByFingerprint,
+		Map<String, DungeonRunCompletionRecord> uniqueManualFingerprints,
+		Map<Session, List<DungeonRunRecord>> legacyBySession
 	) {
-		DungeonRunCompletionRecord manual = manualByFingerprint.get("manual|" + nullToEmpty(record.commitFingerprint));
+		String fingerprint = "manual|" + nullToEmpty(record.commitFingerprint);
+		DungeonRunCompletionRecord manual = manualByFingerprint.get(new Session(record.playerUuid, fingerprint));
+		if (manual == null && record.playerUuid == null) manual = uniqueManualFingerprints.get(fingerprint);
 		if (manual != null) return new Link(Source.MANUAL, manual.runSessionId, manual, null);
 		String session = nullToEmpty(record.runSessionId);
-		DungeonRunCompletionRecord completion = bySession.get(session);
 		if (completion == null) return Link.none("No recorded completion for this chest's run");
-		List<DungeonRunRecord> group = legacyBySession.getOrDefault(session, List.of());
+		List<DungeonRunRecord> group = legacyBySession.getOrDefault(new Session(record.playerUuid, session), List.of());
 		if (group.size() > MAX_CHESTS_PER_RUN) return Link.none(group.size() + " chests were filed under one run");
 		if (hasDuplicateTier(group)) return Link.none("The same chest was filed twice under one run");
 		if (!sameFloor(record.floor, completion.floor)) return Link.none("Chest floor differs from the run");
@@ -135,12 +172,12 @@ public final class RunHistoryLinks {
 	}
 
 	private static void rejectOverfullRuns(Map<DungeonRunRecord, Link> links) {
-		Map<String, List<DungeonRunRecord>> byRun = new HashMap<>();
+		Map<DungeonRunCompletionRecord, List<DungeonRunRecord>> byRun = new IdentityHashMap<>();
 		for (Map.Entry<DungeonRunRecord, Link> entry : links.entrySet()) {
 			// Stored Croesus/live/manual links are authoritative, including multiple purchased tiers.
 			// Only inferred legacy attachments are limited to the in-dungeon two-chest rule.
 			if (entry.getValue().linked() && entry.getValue().source() == Source.LEGACY_EXACT) {
-				byRun.computeIfAbsent(entry.getValue().runId(), key -> new ArrayList<>()).add(entry.getKey());
+				byRun.computeIfAbsent(entry.getValue().completion(), key -> new ArrayList<>()).add(entry.getKey());
 			}
 		}
 		for (List<DungeonRunRecord> group : byRun.values()) {

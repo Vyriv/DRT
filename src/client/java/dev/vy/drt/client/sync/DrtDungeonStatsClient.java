@@ -1,5 +1,6 @@
 package dev.vy.drt.client.sync;
 
+import dev.vy.drt.http.VyrivHttp;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vy.drt.api.DungeonPlayerStats;
@@ -56,7 +57,7 @@ public final class DrtDungeonStatsClient {
 		try {
 			String encoded = URLEncoder.encode(player.trim(), StandardCharsets.UTF_8).replace("+", "%20");
 			URI uri = URI.create(DrtApi.BASE_URL + "/v1/drt/dungeons/player/" + encoded);
-			HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.send(uri, "GET", null, token), HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.send(uri, "GET", null, token), VyrivHttp.textBody());
 			if (response.statusCode() == 429) return new Result(State.RATE_LIMITED, null, "Rate limited. Try again shortly.");
 			JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
 			if (response.statusCode() != 200) return new Result(State.UNAVAILABLE, null, message(root));

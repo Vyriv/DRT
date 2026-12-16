@@ -56,7 +56,7 @@ class LootHistoryProjectionTest {
 			List.of(firstBedrock, secondBedrock, wood), List.of(completion));
 
 		assertEquals(3, rows.size(), "each purchased chest is its own left-list row");
-		assertTrue(rows.stream().allMatch(row -> "completion:completion-5".equals(row.runKey())));
+		assertTrue(rows.stream().allMatch(row -> LootHistoryProjection.completionKey(completion).equals(row.runKey())));
 		assertTrue(rows.stream().anyMatch(row -> row.representative().chestNumber == 212));
 		assertTrue(rows.stream().anyMatch(row -> row.representative().chestNumber == 215));
 		assertTrue(rows.stream().anyMatch(row -> row.representative().chestNumber == 216));
@@ -134,6 +134,7 @@ class LootHistoryProjectionTest {
 
 	private static DungeonRunRecord linkedChest(int number, String title, String runId) {
 		DungeonRunRecord record = chest(number, title, List.of(new DungeonLootEntry("Bonzo Shard", "SHARD_BONZO", 1)));
+		record.floor = "M1";
 		record.linkedRunId = runId;
 		record.runSessionId = runId;
 		record.runLinkSource = DungeonRunRecord.LINK_CROESUS_UNIQUE;

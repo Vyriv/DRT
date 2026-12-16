@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 /** Exact SkyBlock enchanted-book display and item-id identity. */
 public final class EnchantedBookIdentity {
 	private static final Pattern DISPLAY = Pattern.compile("^Enchanted Book \\((.+) ([IVX]+)\\)$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern ITEM_ID = Pattern.compile("^ENCHANTMENT_([A-Z_]+)_([1-9][0-9]?)$");
 	private static final Set<String> ULTIMATE_ENCHANTS = Set.of(
 		"LEGION", "WISE", "LAST_STAND", "SOUL_EATER", "SWARM", "COMBO", "REND",
 		"NO_PAIN_NO_GAIN", "ONE_FOR_ALL", "CHIMERA", "BANK", "JERRY", "INFERNO",
@@ -36,6 +37,12 @@ public final class EnchantedBookIdentity {
 			display.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
 		}
 		return display.isEmpty() ? null : fromEnchantName(display.toString(), level);
+	}
+
+	public static Book fromItemId(String itemId) {
+		if (itemId == null) return null;
+		Matcher matcher = ITEM_ID.matcher(itemId.toUpperCase(Locale.ROOT));
+		return matcher.matches() ? fromEnchantKey(matcher.group(1), Integer.parseInt(matcher.group(2))) : null;
 	}
 
 	private static Book fromEnchantName(String enchantName, int level) {

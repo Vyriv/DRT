@@ -2,6 +2,7 @@ package dev.vy.drt.client.screen;
 
 import dev.vy.drt.config.DungeonRunCompletionRecord;
 import dev.vy.drt.config.DungeonRunRecord;
+import dev.vy.drt.history.FloorRunNumbering;
 import dev.vy.drt.history.RunHistoryLinks;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -38,8 +39,12 @@ final class OverviewDashboardData {
 		TimeRange(String label, int days) { this.label = label; this.days = days; }
 	}
 
-	record Point(long timestamp, long value, String tooltip) {}
-	record RecentRun(long timestamp, String floor, String grade, Long runTimeMs) {}
+	record Point(long timestamp, long value, String tooltip, String runLabel) {
+		Point(long timestamp, long value, String tooltip) {
+			this(timestamp, value, tooltip, "");
+		}
+	}
+	record RecentRun(long timestamp, FloorRunNumbering.Number number, String grade, Long runTimeMs) {}
 	record RecentChest(long timestamp, String floor, String chest, long profit) {}
 	record FloorPerformance(String floor, int runs, int timedRuns, long totalTimeMs, long profit) {}
 	record Snapshot(
@@ -79,6 +84,7 @@ final class OverviewDashboardData {
 		List<DungeonRunCompletionRecord> runs = allRuns.stream().filter(r -> matchesFloor(r.floor, floorFilter)).toList();
 		List<DungeonRunRecord> filteredChests = allChests.stream().filter(r -> matchesFloor(r.floor, floorFilter)).toList();
 		Map<DungeonRunRecord, RunHistoryLinks.Link> links = RunHistoryLinks.resolve(allChests, allRuns);
+		FloorRunNumbering numbering = FloorRunNumbering.build(allRuns, allChests, links);
 
 		long totalProfit = filteredChests.stream().mapToLong(r -> r.chestProfitCoins).sum();
 		long totalTimedMs = 0L;
@@ -94,11 +100,11 @@ final class OverviewDashboardData {
 			worstTime = worstTime == null ? time.millis() : Math.max(worstTime, time.millis());
 		}
 
-		Map<String, Long> linkedProfit = new HashMap<>();
+		Map<DungeonRunCompletionRecord, Long> linkedProfit = new HashMap<>();
 		for (DungeonRunRecord chest : filteredChests) {
 			RunHistoryLinks.Link link = links.get(chest);
 			if (link == null || !link.linked() || !matchesFloor(link.completion().floor, floorFilter)) continue;
-			linkedProfit.merge(runKey(link.completion()), chest.chestProfitCoins, Long::sum);
+			linkedProfit.merge(link.completion(), chest.chestProfitCoins, Long::sum);
 		}
 		Long averageLinkedProfit = linkedProfit.isEmpty() ? null : linkedProfit.values().stream().mapToLong(Long::longValue).sum() / linkedProfit.size();
 
@@ -107,13 +113,13 @@ final class OverviewDashboardData {
 		Map.Entry<String, Long> mostProfitable = profitByFloor.entrySet().stream().max(Map.Entry.comparingByValue()).orElse(null);
 
 		long cutoff = range.days == 0 ? Long.MIN_VALUE : now - range.days * 86_400_000L;
-		List<Point> points = buildGraphPoints(metric, runs, filteredChests, links, linkedProfit, cutoff);
+		List<Point> points = buildGraphPoints(metric, runs, filteredChests, linkedProfit, numbering, cutoff);
 		List<RecentRun> recentRuns = runs.stream()
 			.sorted(Comparator.comparingLong((DungeonRunCompletionRecord r) -> r.completedAtEpochMillis).reversed())
 			.limit(5)
 			.map(r -> {
 				RunHistoryLinks.RunTime time = RunHistoryLinks.runTime(r);
-				return new RecentRun(r.completedAtEpochMillis, normalizeFloor(r.floor), r.grade == null ? "?" : r.grade, time == null ? null : time.millis());
+				return new RecentRun(r.completedAtEpochMillis, numbering.forCompletion(r), r.grade == null ? "?" : r.grade, time == null ? null : time.millis());
 			}).toList();
 		List<RecentChest> recentChests = filteredChests.stream()
 			.sorted(Comparator.comparingLong((DungeonRunRecord r) -> r.timestampEpochMillis).reversed())
@@ -146,8 +152,8 @@ final class OverviewDashboardData {
 		Metric metric,
 		List<DungeonRunCompletionRecord> runs,
 		List<DungeonRunRecord> chests,
-		Map<DungeonRunRecord, RunHistoryLinks.Link> links,
-		Map<String, Long> linkedProfit,
+		Map<DungeonRunCompletionRecord, Long> linkedProfit,
+		FloorRunNumbering numbering,
 		long cutoff
 	) {
 		List<Point> points = new ArrayList<>();
@@ -182,30 +188,24 @@ final class OverviewDashboardData {
 			case RUN_TIME -> {
 				for (DungeonRunCompletionRecord run : runs.stream().filter(r -> r.completedAtEpochMillis > 0L && r.completedAtEpochMillis >= cutoff).sorted(Comparator.comparingLong(r -> r.completedAtEpochMillis)).toList()) {
 					RunHistoryLinks.RunTime time = RunHistoryLinks.runTime(run);
-					if (time != null) points.add(new Point(run.completedAtEpochMillis, time.millis(), date(run.completedAtEpochMillis) + " | " + normalizeFloor(run.floor) + " " + RunHistoryLinks.formatRunTime(time.millis())));
+					if (time != null) {
+						String label = numbering.forCompletion(run).label();
+						points.add(new Point(run.completedAtEpochMillis, time.millis(), date(run.completedAtEpochMillis) + " | " + label + " " + RunHistoryLinks.formatRunTime(time.millis()), label));
+					}
 				}
 			}
 			case RUN_PROFIT -> {
-				Map<String, DungeonRunCompletionRecord> linkedRuns = new HashMap<>();
-				for (DungeonRunRecord chest : chests) {
-					RunHistoryLinks.Link link = links.get(chest);
-					if (link != null && link.linked()) linkedRuns.putIfAbsent(runKey(link.completion()), link.completion());
-				}
-				for (Map.Entry<String, Long> entry : linkedProfit.entrySet().stream()
-					.sorted(Comparator.comparingLong(e -> linkedRuns.get(e.getKey()).completedAtEpochMillis)).toList()) {
-					DungeonRunCompletionRecord run = linkedRuns.get(entry.getKey());
+				for (Map.Entry<DungeonRunCompletionRecord, Long> entry : linkedProfit.entrySet().stream()
+					.sorted(Comparator.comparingLong((Map.Entry<DungeonRunCompletionRecord, Long> e) -> e.getKey().completedAtEpochMillis)
+						.thenComparingInt(e -> numbering.forCompletion(e.getKey()).ordinal())).toList()) {
+					DungeonRunCompletionRecord run = entry.getKey();
 					if (run == null || run.completedAtEpochMillis <= 0L || run.completedAtEpochMillis < cutoff) continue;
-					points.add(new Point(run.completedAtEpochMillis, entry.getValue(), date(run.completedAtEpochMillis) + " | " + normalizeFloor(run.floor) + " " + signedCoins(entry.getValue())));
+					String label = numbering.forCompletion(run).label();
+					points.add(new Point(run.completedAtEpochMillis, entry.getValue(), date(run.completedAtEpochMillis) + " | " + label + " " + signedCoins(entry.getValue()), label));
 				}
 			}
 		}
 		return points;
-	}
-
-	private static String runKey(DungeonRunCompletionRecord run) {
-		if (run.runSessionId != null && !run.runSessionId.isBlank()) return "session:" + run.runSessionId;
-		if (run.completionId != null && !run.completionId.isBlank()) return "completion:" + run.completionId;
-		return "record:" + run.completedAtEpochMillis + '|' + normalizeFloor(run.floor) + '|' + (run.completionFingerprint == null ? "" : run.completionFingerprint);
 	}
 
 	private static boolean matchesFloor(String floor, String filter) {

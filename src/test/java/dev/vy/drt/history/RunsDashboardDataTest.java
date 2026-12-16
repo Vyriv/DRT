@@ -53,7 +53,10 @@ class RunsDashboardDataTest {
 	@Test
 	void lootNavigationKeyUsesPersistedCompletionIdentity() {
 		var completion = run("F7", 1_700_000_000_000L, 600_000, 300, "S+");
-		assertEquals("completion:" + completion.completionId, LootHistoryProjection.completionKey(completion));
+		var other = completion.copy();
+		other.completedAtEpochMillis++;
+		assertEquals(LootHistoryProjection.completionKey(completion), LootHistoryProjection.completionKey(completion.copy()));
+		org.junit.jupiter.api.Assertions.assertNotEquals(LootHistoryProjection.completionKey(completion), LootHistoryProjection.completionKey(other));
 	}
 
 	@Test

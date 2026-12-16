@@ -1,5 +1,7 @@
 package dev.vy.drt.client;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import java.util.regex.Pattern;
 import dev.vy.drt.DungeonRunTracker;
 import dev.vy.drt.client.cosmetics.DrtCosmetics;
 import dev.vy.drt.client.screen.DrtNavTab;
@@ -7,12 +9,15 @@ import dev.vy.drt.client.screen.DrtOnboardingScreen;
 import dev.vy.drt.client.screen.DrtScreen;
 import dev.vy.drt.client.screen.DungeonTrackerPositionScreen;
 import dev.vy.drt.client.sync.DrtAccount;
+import dev.vy.drt.client.sync.DebugTransfer;
+import dev.vy.drt.client.sync.ImportChat;
 import dev.vy.drt.client.sync.DrtActivityPinger;
 import dev.vy.drt.client.sync.DrtStatsSync;
 import dev.vy.drt.client.tracker.DungeonRunTrackerFeature;
 import dev.vy.drt.config.DrtConfigManager;
 import dev.vy.drt.config.DungeonFloor;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -43,9 +48,43 @@ public final class DrtClient implements ClientModInitializer {
 	private static boolean openOnboardingNextTick;
 	private static boolean autoOpenedOnboardingThisSession;
 	private static boolean iconCachesLoaded;
+	private static final Pattern LOCAL_IMPORT = Pattern.compile("^/?drt\\s+(?:import|confirm-import|debug\\s+import)(?:\\s+.*)?$");
+
+	public static boolean isLocalImportCommand(String command) {
+		return LOCAL_IMPORT.matcher(command).matches();
+	}
+
+	public static void executeLocalImport(String command, FabricClientCommandSource source) {
+		var dispatcher = ClientCommands.getActiveDispatcher();
+		if (dispatcher == null) {
+			source.sendError(ImportChat.error("Import is unavailable until the world is ready."));
+			return;
+		}
+		try {
+			if (command.startsWith(ImportChat.CONFIRM_COMMAND)) {
+				command = DebugTransfer.commandForImportLink(command.substring(ImportChat.CONFIRM_COMMAND.length()));
+				if (command == null) {
+					source.sendError(ImportChat.error("This confirmation is no longer active. Run the import command again."));
+					return;
+				}
+			}
+			dispatcher.execute(command, source);
+		} catch (CommandSyntaxException e) {
+			source.sendError(ImportChat.error(DrtCommands.importError(e)));
+		} catch (RuntimeException e) {
+			source.sendError(ImportChat.error("Unable to start the import."));
+		}
+	}
 
 	@Override
 	public void onInitializeClient() {
+		dev.vy.drt.http.VyrivHttp.restrictionNotifier(message -> {
+			var client = net.minecraft.client.Minecraft.getInstance();
+			client.execute(() -> {
+				if (client.player != null) client.player.sendSystemMessage(
+					net.minecraft.network.chat.Component.literal("§c[DRT] §r" + message));
+			});
+		});
 		DrtConfigManager.setAccountUuidSupplier(DrtAccount::currentUuid);
 		tracker = new DungeonRunTrackerFeature();
 		tracker.applyConfig(DrtConfigManager.getConfig());
@@ -55,7 +94,10 @@ public final class DrtClient implements ClientModInitializer {
 
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.INIT.register((handler, client) -> dev.vy.drt.client.sync.auth.DrtSessionAuth.onPlayInit(handler));
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> dev.vy.drt.client.sync.auth.DrtSessionAuth.onPlayReady(handler));
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> dev.vy.drt.client.sync.auth.DrtSessionAuth.onPlayDisconnect(handler));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			DebugTransfer.disconnect();
+			dev.vy.drt.client.sync.auth.DrtSessionAuth.onPlayDisconnect(handler);
+		});
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			if (!iconCachesLoaded && client.player != null && client.level != null) {
 				iconCachesLoaded = DungeonRunTrackerFeature.loadIconCachesFromConfig();
@@ -125,6 +167,16 @@ public final class DrtClient implements ClientModInitializer {
 				}
 
 				@Override
+				public boolean exportHistory() {
+					return DebugTransfer.startExport();
+				}
+
+				@Override
+				public boolean importHistory(String mode, String code, String command) {
+					return DebugTransfer.startImport(mode, code, command, () -> tracker.applyConfig(DrtConfigManager.getConfig()));
+				}
+
+				@Override
 				public boolean copyReport(String reportId) {
 					return tracker.copyDiagnosticReportToClipboard(reportId);
 				}
@@ -142,6 +194,21 @@ public final class DrtClient implements ClientModInitializer {
 				@Override
 				public boolean reprice(Integer chestNumber) {
 					return tracker.repriceHistory(chestNumber);
+				}
+
+				@Override
+				public boolean renumber(FabricClientCommandSource source) {
+					var numbering = DrtConfigManager.renumberHistory();
+					int total = numbering.totalRuns();
+					int floors = numbering.countsByFloor().size();
+					source.sendFeedback(Component.literal("[DRT] Successfully renumbered " + total
+						+ (total == 1 ? " run across " : " runs across ") + floors + (floors == 1 ? " floor." : " floors.")));
+					if (floors > 0) {
+						var counts = new java.util.StringJoiner(" | ", "[DRT] ", "");
+						numbering.countsByFloor().forEach((floor, count) -> counts.add(floor + ": " + count));
+						source.sendFeedback(Component.literal(counts.toString()));
+					}
+					return true;
 				}
 
 				@Override

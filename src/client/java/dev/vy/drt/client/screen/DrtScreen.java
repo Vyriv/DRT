@@ -22,13 +22,13 @@ import dev.vy.drt.config.DungeonLootEntry;
 import dev.vy.drt.config.DungeonRunCompletionRecord;
 import dev.vy.drt.config.DungeonRunRecord;
 import dev.vy.drt.history.RunHistoryLinks;
+import dev.vy.drt.history.FloorRunNumbering;
 import dev.vy.drt.history.LootHistoryProjection;
 import dev.vy.drt.history.RunsDashboardData;
 import dev.vy.drt.history.RunScore;
 import dev.vy.drt.history.CroesusApiRecovery;
 import dev.vy.drt.history.CroesusRecoveryFeedback;
 import dev.vy.drt.price.DungeonProfitPricing;
-import dev.vy.drt.tracking.EnchantedBookIdentity;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -114,6 +114,9 @@ public class DrtScreen extends Screen {
 	private boolean suppressNextSpaceCharacter;
 
 	private int selectedRunIndex = -1;
+	private FloorRunNumbering lootRunNumbering;
+	private long lootHistoryRevision = -1L;
+	private long lootNameRevision = -1L;
 	private String selectedLootKey = "";
 	private String lootSearchBuffer = "";
 	private long lootSearchLastTypedMillis;
@@ -134,8 +137,6 @@ public class DrtScreen extends Screen {
 	private long lootActionMessageUntil;
 	private LootSortColumn lootSortColumn;
 	private boolean lootSortAscending;
-	private Map<DungeonRunRecord, RunHistoryLinks.Link> runLinks = Map.of();
-	private Map<String, DungeonRunCompletionRecord> completionsBySession = Map.of();
 
 	private final List<ClickTarget> clickTargets = new ArrayList<>();
 	private final List<HoverTarget> hoverTargets = new ArrayList<>();
@@ -269,6 +270,13 @@ public class DrtScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+		if (activeTab == DrtNavTab.LOOT && !themePreview && lootHistoryRevision != DrtConfigManager.historyRevision()) {
+			reloadHistory();
+		}
+		if (activeTab == DrtNavTab.LOOT && !lootSearchBuffer.isBlank() && lootNameRevision != NeuItemResolver.nameRevision()) {
+			lootNameRevision = NeuItemResolver.nameRevision();
+			rebuildTabHistory();
+		}
 		dev.vy.drt.config.DrtTheme.ensureLoaded();
 		ThemePreviewDraw.fill(g, 0, 0, width, height, dev.vy.drt.config.DrtTheme.color("scrim", 0xAA000000));
 		updateLayout();
@@ -773,7 +781,7 @@ public class DrtScreen extends Screen {
 			RoundedUiRenderer.line(g, plotX + plotW / 2.0F, plotY + plotH, plotX + plotW / 2.0F, plotY + plotH + 2.5F, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.zero", 0x66444870));
 		}
 
-		drawOverviewXAxis(g, points, geometry, plotX, plotW, plotY + plotH + 4);
+		drawOverviewXAxis(g, points, plotX, plotW, plotY + plotH + 4);
 
 		int dataW = Math.max(1, plotW - 9);
 		if (contains(plotX, plotY, dataW + 1, plotH, mouseX, mouseY)) {
@@ -793,7 +801,7 @@ public class DrtScreen extends Screen {
 				if (overviewMetric == OverviewDashboardData.Metric.PROFIT_DAY || overviewMetric == OverviewDashboardData.Metric.RUN_PROFIT) drawOverviewBars(g, geometry, index);
 				RoundedUiRenderer.line(g, px, plotY, px, plotY + plotH, 1.0F, dev.vy.drt.config.DrtTheme.color("chart.hoverGuide", 0x557E8DE8));
 				RoundedUiRenderer.fill(g, Math.round(px) - 2, Math.round(py) - 2, 4, 4, 2, dev.vy.drt.config.DrtTheme.color("chart.hoverPoint", 0xCC8E9BE6));
-				hoverTargets.add(HoverTarget.bounded(plotX, plotY, dataW + 1, plotH, discreteGraphTooltip(point, index), x + 4, y + 3, w - 8, h - 6));
+				hoverTargets.add(HoverTarget.bounded(plotX, plotY, dataW + 1, plotH, discreteGraphTooltip(point), x + 4, y + 3, w - 8, h - 6));
 			}
 		}
 	}
@@ -810,7 +818,7 @@ public class DrtScreen extends Screen {
 		int rows = Math.max(1, MainWindowLayout.overviewActivityRows(h, 0));
 		for (int i = 0; i < Math.min(rows, data.recentRuns().size()); i++) {
 			OverviewDashboardData.RecentRun run = data.recentRuns().get(i);
-			String left = run.floor() + "  " + RunsPanelLayout.gradeLabel(run.floor(), run.grade());
+			String left = run.number().label() + "  " + RunsPanelLayout.gradeLabel(run.number().floor(), run.grade());
 			String right = run.runTimeMs() == null ? "Time unknown" : formatOptionalTime(run.runTimeMs());
 			drawOverviewRow(g, x + 6, rowY + i * step, columnW - 12, left, right, run.runTimeMs() == null ? dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED) : 0xFF8FB9FF);
 			hoverTargets.add(new HoverTarget(x + 2, rowY + i * step - 2, columnW - 4, step, "Completed " + formatOverviewDate(run.timestamp())));
@@ -957,11 +965,11 @@ public class DrtScreen extends Screen {
 		};
 	}
 
-	private String discreteGraphTooltip(OverviewDashboardData.Point point, int index) {
+	private String discreteGraphTooltip(OverviewDashboardData.Point point) {
 		return switch (overviewMetric) {
 			case PROFIT_DAY -> formatGraphDay(point.timestamp()) + " | Daily profit " + formatCompactGraphProfit(point.value());
-			case RUN_TIME -> "Run #" + (index + 1) + " | " + RunHistoryLinks.formatRunTime(point.value()) + " | " + formatOverviewDate(point.timestamp());
-			case RUN_PROFIT -> "Run #" + (index + 1) + " | " + formatCompactGraphProfit(point.value()) + " | " + formatOverviewDate(point.timestamp());
+			case RUN_TIME -> point.runLabel() + " | " + RunHistoryLinks.formatRunTime(point.value()) + " | " + formatOverviewDate(point.timestamp());
+			case RUN_PROFIT -> point.runLabel() + " | " + formatCompactGraphProfit(point.value()) + " | " + formatOverviewDate(point.timestamp());
 			default -> point.tooltip();
 		};
 	}
@@ -1013,11 +1021,11 @@ public class DrtScreen extends Screen {
 		}
 	}
 
-	private void drawOverviewXAxis(GuiGraphicsExtractor g, List<OverviewDashboardData.Point> points, GraphGeometry geometry, int plotX, int plotW, int y) {
+	private void drawOverviewXAxis(GuiGraphicsExtractor g, List<OverviewDashboardData.Point> points, int plotX, int plotW, int y) {
 		if (overviewMetric == OverviewDashboardData.Metric.RUN_TIME || overviewMetric == OverviewDashboardData.Metric.RUN_PROFIT) {
-			String first = "#1";
-			String middle = "#" + ((points.size() + 1) / 2);
-			String last = "#" + points.size();
+			String first = points.getFirst().runLabel();
+			String middle = points.get((points.size() - 1) / 2).runLabel();
+			String last = points.getLast().runLabel();
 			drawAxisLabels(g, first, middle, last, plotX, plotW, y);
 			return;
 		}
@@ -1383,14 +1391,14 @@ public class DrtScreen extends Screen {
 				DungeonRunCompletionRecord completion = entry.completion();
 				RunHistoryLinks.RunTime time = RunHistoryLinks.runTime(completion);
 				String duration = time == null ? "Unknown" : RunHistoryLinks.formatRunTime(time.millis());
-				String floorName = floorDisplayName(completion.floor);
+				String runLabel = entry.number().label();
 				int durationX = runsListX + runsListW - font.width(duration) - 9;
 				boolean kuudraRun = RunsPanelLayout.isKuudra(completion.floor);
 				String gradeLabel = RunsPanelLayout.gradeLabel(completion.floor, completion.grade);
 				int gradeX = durationX - font.width(gradeLabel) - 10;
 				int titleY = ry + 5;
 				int detailY = ry + 17;
-				ThemePreviewDraw.text(g, font, font.plainSubstrByWidth(floorName, Math.max(24, gradeX - runsListX - 14)), runsListX + 9, titleY,
+				ThemePreviewDraw.text(g, font, font.plainSubstrByWidth(runLabel, Math.max(24, gradeX - runsListX - 14)), runsListX + 9, titleY,
 					floorTypeColor(completion.floor), true);
 				ThemePreviewDraw.text(g, font, gradeLabel, gradeX, titleY,
 					kuudraRun ? dev.vy.drt.config.DrtTheme.color("text.secondary", TEXT_SECONDARY) : gradeColor(completion.grade), !kuudraRun);
@@ -1433,8 +1441,7 @@ public class DrtScreen extends Screen {
 
 	private String runKey(RunsDashboardData.Entry entry) {
 		if (entry == null || entry.completion() == null) return "";
-		String id = entry.completion().completionId;
-		return id == null || id.isBlank() ? entry.completion().runSessionId : id;
+		return LootHistoryProjection.completionKey(entry.completion());
 	}
 
 	private int gradeColor(String grade) {
@@ -1446,14 +1453,6 @@ public class DrtScreen extends Screen {
 			case "C", "D" -> dev.vy.drt.config.DrtTheme.color("grade.cOrD", 0xFFB09A78);
 			default -> dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED);
 		};
-	}
-
-	private String floorDisplayName(String floor) {
-		String value = floor == null ? "" : floor.trim().toUpperCase(Locale.ROOT);
-		if (value.matches("M[1-7]")) return "Master Mode Floor " + value.substring(1);
-		if (value.matches("F[1-7]")) return "Floor " + value.substring(1);
-		if (value.matches("K[1-5]")) return "Kuudra Tier " + value.substring(1);
-		return value.isBlank() ? "Unknown Floor" : value;
 	}
 
 	private int floorTypeColor(String floor) {
@@ -1489,13 +1488,13 @@ public class DrtScreen extends Screen {
 		int recoverW = 78;
 		int viewX = x + w - pad - viewW;
 
-		String floorName = floorDisplayName(completion.floor);
+		String runLabel = entry.number().label();
 		boolean kuudraRun = RunsPanelLayout.isKuudra(completion.floor);
 		String grade = RunsPanelLayout.gradeLabel(completion.floor, completion.grade);
 		String scoreText = RunsPanelLayout.showsScore(completion.floor) ? "(Score: " + score.display() + ")" : "";
 		int actionLeft = viewX - recoverW - 5;
 		int headerFloorW = Math.max(10, actionLeft - contentX - font.width(grade) - font.width(scoreText) - 20);
-		String shownFloor = font.plainSubstrByWidth(floorName, headerFloorW);
+		String shownFloor = font.plainSubstrByWidth(runLabel, headerFloorW);
 		int buttonY = y + 5;
 		int headingY = buttonY + 3;
 		int metaY = y + 25;
@@ -1711,8 +1710,9 @@ public class DrtScreen extends Screen {
 	private void drawRunDetails(GuiGraphicsExtractor g, RunsDashboardData.Entry entry, RunsDashboardData.Snapshot data,
 		int x, int y, int w, int h, int mouseX, int mouseY) {
 		DungeonRunCompletionRecord completion = entry.completion();
-		ThemePreviewDraw.text(g, font, completion.floor, x + 10, y + 9, dev.vy.drt.config.DrtTheme.color("text.accent", 0xFF9CA8FF), true);
-		ThemePreviewDraw.text(g, font, completion.grade, x + 17 + font.width(completion.floor), y + 9, gradeColor(completion.grade), true);
+		String runLabel = entry.number().label();
+		ThemePreviewDraw.text(g, font, runLabel, x + 10, y + 9, dev.vy.drt.config.DrtTheme.color("text.accent", 0xFF9CA8FF), true);
+		ThemePreviewDraw.text(g, font, completion.grade, x + 17 + font.width(runLabel), y + 9, gradeColor(completion.grade), true);
 		String completed = formatOverviewDate(completion.completedAtEpochMillis);
 		ThemePreviewDraw.text(g, font, completed, x + w - font.width(completed) - 10, y + 9, dev.vy.drt.config.DrtTheme.color("text.muted", TEXT_MUTED));
 		RunHistoryLinks.RunTime time = RunHistoryLinks.runTime(completion);
@@ -2123,7 +2123,7 @@ public class DrtScreen extends Screen {
 		for (RunsDashboardData.Entry candidate : data.entries()) {
 			String completionId = runKey(candidate);
 			if (!teammate.completionIds().contains(completionId) || y > bottom - 12 || shown >= 3) continue;
-			String label = "Shared run: " + candidate.completion().floor + "  "
+			String label = "Shared run: " + candidate.number().label() + "  "
 				+ formatOverviewDate(candidate.completion().completedAtEpochMillis);
 			ThemePreviewDraw.text(g, font, font.plainSubstrByWidth(label, w), x, y, dev.vy.drt.config.DrtTheme.color("text.accent", 0xFF9CA8FF));
 			int rowY = y;
@@ -3108,26 +3108,9 @@ public class DrtScreen extends Screen {
 		}
 	}
 
-	/** Prefer the selected chest's stored link, then the projected completion, then RunHistoryLinks. */
 	private DungeonRunCompletionRecord resolveLootCompletion(LootHistoryProjection.RunEntry selectedEntry) {
-		if (selectedEntry == null) return null;
-		LootHistoryProjection.ChestOption option = selectedChestOption();
-		DungeonRunRecord record = option != null ? option.record() : selectedEntry.representative();
-		if (record != null) {
-			String session = record.linkedRunId != null && !record.linkedRunId.isBlank()
-				? record.linkedRunId
-				: record.runSessionId;
-			if (session != null && !session.isBlank()) {
-				DungeonRunCompletionRecord bySession = completionsBySession.get(session);
-				if (bySession != null) return bySession;
-			}
-		}
-		if (selectedEntry.completion() != null) return selectedEntry.completion();
-		RunHistoryLinks.Link link = runLinks.get(selectedEntry.representative());
-		if (link == null && record != null) link = runLinks.get(record);
-		return link != null && link.linked() ? link.completion() : null;
+		return selectedEntry == null ? null : selectedEntry.completion();
 	}
-
 	private int totalLootItemCount() {
 		int count = 0;
 		for (DungeonRunRecord r : tabRunEntries.stream().flatMap(entry -> entry.realisedRecords().stream()).toList()) {
@@ -3243,8 +3226,7 @@ public class DrtScreen extends Screen {
 			textX = x + 23;
 		}
 		boolean offerOnly = !runEntry.hasPurchasedChest();
-		String runLabel = offerOnly ? "Run" : "#" + chestDisplayNumber(record, index);
-		if (record.floor != null && selectedTab == null) runLabel = record.floor + (runLabel.isBlank() ? "" : " " + runLabel);
+		String runLabel = lootRunNumbering.forLootEntry(runEntry).label();
 		String profitStr = offerOnly ? "Offers" : lootProfitLabel(record);
 		int profitCol = offerOnly ? dev.vy.drt.config.DrtTheme.color("text.accent", 0xFF9CA8FF)
 			: record.hasKnownProfit() ? profitColor(record.chestProfitCoins)
@@ -3378,11 +3360,6 @@ public class DrtScreen extends Screen {
 		ThemePreviewDraw.text(g, font, lootActionMessage, x + 7, DrtUiText.centeredTextY(font, y, 17), 0xFF87D7A8);
 	}
 
-	private int chestDisplayNumber(DungeonRunRecord record, int tabIndex) {
-		if (record != null && record.chestNumber > 0) return record.chestNumber;
-		return Math.max(1, tabHistory.size() - tabIndex);
-	}
-
 	private void drawLootTable(GuiGraphicsExtractor g, int mouseX, int mouseY) {
 		int tableY = lootPanelY();
 		int tableH = lootPanelH();
@@ -3467,7 +3444,7 @@ public class DrtScreen extends Screen {
 			if (left + w > right) break;
 			boolean selected = option.optionId().equals(selectedChestId());
 			boolean searchMatch = !lootSearchBuffer.isBlank() && (option.purchased() || lootSearchIncludeUnopened)
-				&& LootHistorySearchIndex.matchesChestOption(option, lootSearchBuffer);
+				&& LootHistorySearchIndex.matchesChestOption(option, lootSearchBuffer, DrtScreen::displayName);
 			boolean hovered = contains(left, y, w, h, mouseX, mouseY);
 			int border = searchMatch ? selected ? 0xFF78D59B : 0xFF4A9B69
 				: selected ? dev.vy.drt.config.DrtTheme.color("control.borderActive", 0xFF6268A8) : hovered ? dev.vy.drt.config.DrtTheme.color("control.borderHover", PANEL_BORDER_HOVER) : dev.vy.drt.config.DrtTheme.color("control.border", PANEL_BORDER);
@@ -3851,16 +3828,12 @@ public class DrtScreen extends Screen {
 	}
 
 	private void reloadHistory() {
+		lootHistoryRevision = DrtConfigManager.historyRevision();
 		List<DungeonRunRecord> purchasedHistory = new ArrayList<>((themePreview ? previewData.chests : DrtConfigManager.getRunHistory()));
 		List<DungeonRunCompletionRecord> completions = (themePreview ? previewData.runs : DrtConfigManager.getRunCompletions());
-		runLinks = RunHistoryLinks.resolve(purchasedHistory, completions);
-		Map<String, DungeonRunCompletionRecord> bySession = new LinkedHashMap<>();
-		for (DungeonRunCompletionRecord completion : completions) {
-			if (completion == null || completion.runSessionId == null || completion.runSessionId.isBlank()) continue;
-			bySession.putIfAbsent(completion.runSessionId, completion);
-		}
-		completionsBySession = Map.copyOf(bySession);
-		allRunEntries = LootHistoryProjection.projectRuns(purchasedHistory, completions);
+		Map<DungeonRunRecord, RunHistoryLinks.Link> runLinks = RunHistoryLinks.resolve(purchasedHistory, completions);
+		lootRunNumbering = FloorRunNumbering.build(completions, purchasedHistory, runLinks);
+		allRunEntries = LootHistoryProjection.projectRuns(purchasedHistory, completions, runLinks, lootRunNumbering);
 
 		java.util.Set<String> recordedFloors = new java.util.HashSet<>();
 		for (LootHistoryProjection.RunEntry entry : allRunEntries) {
@@ -3904,7 +3877,7 @@ public class DrtScreen extends Screen {
 	}
 
 	private boolean runMatchesLootSearch(LootHistoryProjection.RunEntry entry) {
-		return LootHistorySearchIndex.matchesRun(entry, lootSearchBuffer, lootSearchIncludeUnopened);
+		return LootHistorySearchIndex.firstMatchingChest(entry, lootSearchBuffer, lootSearchIncludeUnopened, DrtScreen::displayName) != null;
 	}
 
 	private boolean recordMatchesLootSearch(DungeonRunRecord record) {
@@ -3965,7 +3938,7 @@ public class DrtScreen extends Screen {
 
 	private void selectMatchingChestForSearch(LootHistoryProjection.RunEntry entry) {
 		if (entry == null || lootSearchBuffer.isBlank()) return;
-		String chest = LootHistorySearchIndex.firstMatchingChest(entry, lootSearchBuffer, lootSearchIncludeUnopened);
+		String chest = LootHistorySearchIndex.firstMatchingChest(entry, lootSearchBuffer, lootSearchIncludeUnopened, DrtScreen::displayName);
 		if (chest != null) {
 			chestSelectionBeforeSearch.putIfAbsent(entry.key(), selectedChestByRun.getOrDefault(entry.key(), ""));
 			selectedChestByRun.put(entry.key(), chest);
@@ -4059,13 +4032,15 @@ public class DrtScreen extends Screen {
 		return itemId.equals("ANCIENT_ROSE") || rawName.equals("ANCIENT ROSE");
 	}
 
-	private String displayName(DungeonLootEntry entry) {
+	private static String displayName(DungeonLootEntry entry) {
 		if (entry == null) return "";
-		if (entry.rawName != null && !entry.rawName.isBlank()) {
-			return EnchantedBookIdentity.presentationName(entry.rawName);
+		String resolved = null;
+		if (!LootItemPresentation.hasRecordedName(entry) && entry.itemId != null && !entry.itemId.isBlank()) {
+			String id = normalizeResolverItemId(entry.itemId.trim().toUpperCase(Locale.ROOT));
+			NeuItemResolver.enqueue(id);
+			resolved = NeuItemResolver.getDisplayName(id);
 		}
-		if (entry.itemId != null && !entry.itemId.isBlank()) return entry.itemId;
-		return "Unknown";
+		return LootItemPresentation.displayName(entry, resolved);
 	}
 
 	private Comparator<DisplayRow> displayRowComparator() {

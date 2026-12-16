@@ -178,6 +178,7 @@ public final class RunOwnership {
 		String account = normalizeUuid(currentPlayerUuid);
 		List<DungeonRunCompletionRecord> floorCompletions = new ArrayList<>();
 		for (DungeonRunCompletionRecord completion : completions == null ? List.<DungeonRunCompletionRecord>of() : completions) {
+			if (completion != null && completion.debugImported) continue;
 			if (completion == null || text(completion.runSessionId).isBlank() || !same(selectedFloor, completion.floor)) continue;
 			long age = selectedAtMillis - completion.completedAtEpochMillis;
 			if (age < 0L || age > CROESUS_HISTORY_WINDOW_MS) continue;
@@ -241,6 +242,7 @@ public final class RunOwnership {
 		if (instances.isEmpty()) return Owner.none();
 		DungeonRunCompletionRecord match = null;
 		for (DungeonRunCompletionRecord completion : completions == null ? List.<DungeonRunCompletionRecord>of() : completions) {
+			if (completion != null && completion.debugImported) continue;
 			if (completion == null || !instances.contains(trackingInstance(completion.runSessionId))) continue;
 			if (!same(chest.floor, completion.floor)) continue;
 			long age = chest.timestampEpochMillis - completion.completedAtEpochMillis;
@@ -256,7 +258,7 @@ public final class RunOwnership {
 		if (config == null || config.runHistory == null || config.runCompletions == null) return false;
 		boolean changed = false;
 		for (DungeonRunRecord record : config.runHistory) {
-			if (record == null) continue;
+			if (record == null || record.debugImported) continue;
 			boolean unlinked = record.linkedRunId == null || record.linkedRunId.isBlank()
 				|| DungeonRunRecord.LINK_NONE.equals(record.runLinkSource);
 			if (!unlinked) continue;
@@ -288,6 +290,7 @@ public final class RunOwnership {
 		List<DungeonRunCompletionRecord> candidates = new ArrayList<>();
 		String account = normalizeUuid(currentPlayerUuid);
 		for (DungeonRunCompletionRecord completion : completions == null ? List.<DungeonRunCompletionRecord>of() : completions) {
+			if (completion != null && completion.debugImported) continue;
 			if (completion == null || completion.runSessionId == null || completion.runSessionId.isBlank()) continue;
 			if (floor == null || floor.isBlank() || !same(floor, completion.floor)) continue;
 			long age = atMillis - completion.completedAtEpochMillis;

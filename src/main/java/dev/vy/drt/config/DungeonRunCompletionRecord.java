@@ -36,6 +36,8 @@ public final class DungeonRunCompletionRecord {
 	public String runTimeEvidence;
 	/** Undashed Minecraft UUID of the account that played the run; null for records written before accounts were stored. */
 	public String playerUuid;
+	/** Imported for diagnosis. Never eligible for sync, even after edits or a legacy claim. */
+	public boolean debugImported;
 	/** {@link ManualRecord#CREATED} or {@link ManualRecord#EDITED} once the player made or changed this run; never cleared. */
 	public String manual;
 	/** Reward chest offers genuinely observed for this completed run. */
@@ -79,6 +81,7 @@ public final class DungeonRunCompletionRecord {
 		copy.scoreRecorded = scoreRecorded;
 		copy.runTimeSource = runTimeSource;
 		copy.runTimeEvidence = runTimeEvidence;
+		copy.debugImported = debugImported;
 		copy.playerUuid = playerUuid;
 		copy.manual = ManualRecord.normalize(manual);
 		if (chestOffers != null) {

@@ -62,7 +62,7 @@ public final class StatsUploadPlanner {
 		List<DungeonRunCompletionRecord> runs = completions == null ? List.of() : completions;
 		List<DungeonRunRecord> chests = history == null ? List.of() : history;
 		for (DungeonRunCompletionRecord completion : runs) {
-			if (completion == null || blank(completion.completionId) || completion.isManual()) continue;
+			if (completion == null || completion.debugImported || blank(completion.completionId) || completion.isManual()) continue;
 			if (!FLOOR.matcher(nullToEmpty(completion.floor)).matches()) continue;
 			Boolean historical = historicalFlag(scope, completion.playerUuid, completion.completedAtEpochMillis);
 			if (historical == null) continue;
@@ -70,8 +70,9 @@ public final class StatsUploadPlanner {
 		}
 		Map<DungeonRunRecord, RunHistoryLinks.Link> links = RunHistoryLinks.resolve(chests, runs);
 		for (DungeonRunRecord chest : chests) {
-			if (chest == null || blank(chest.recordId)) continue;
+			if (chest == null || chest.debugImported || blank(chest.recordId)) continue;
 			RunHistoryLinks.Link link = links.get(chest);
+			if (link != null && link.linked() && link.completion().debugImported) continue;
 			if (ManualRecords.isManual(chest, link)) continue;
 			Boolean historical = historicalFlag(scope, chest.playerUuid, chest.timestampEpochMillis);
 			if (historical == null) continue;
@@ -97,13 +98,13 @@ public final class StatsUploadPlanner {
 		for (DungeonRunCompletionRecord completion : completions == null ? List.<DungeonRunCompletionRecord>of() : completions) {
 			if (completion == null || blank(completion.completionId)) continue;
 			currentIds.add(completion.completionId);
-			if (completion.isManual() && uploaded.containsKey(completion.completionId)) ids.add(completion.completionId);
+			if (!completion.debugImported && completion.isManual() && uploaded.containsKey(completion.completionId)) ids.add(completion.completionId);
 		}
 		Map<DungeonRunRecord, RunHistoryLinks.Link> links = RunHistoryLinks.resolve(chests, completions);
 		for (DungeonRunRecord chest : chests) {
 			if (chest == null || blank(chest.recordId)) continue;
 			currentIds.add(chest.recordId);
-			if (ManualRecords.isManual(chest, links.get(chest)) && uploaded.containsKey(chest.recordId)) ids.add(chest.recordId);
+			if (!chest.debugImported && ManualRecords.isManual(chest, links.get(chest)) && uploaded.containsKey(chest.recordId)) ids.add(chest.recordId);
 		}
 		for (String uploadedId : uploaded.keySet()) {
 			if (!currentIds.contains(uploadedId)) ids.add(uploadedId);
@@ -171,12 +172,9 @@ public final class StatsUploadPlanner {
 			if (items.size() > MAX_ITEMS) break;
 			JsonObject item = new JsonObject();
 			String id = nullToEmpty(entry.itemId).trim();
-			if (ITEM_ID.matcher(id).matches()) {
-				item.addProperty("id", id);
-			} else {
-				String name = cleanText(entry.rawName, 64);
-				if (!name.isEmpty()) item.addProperty("name", name);
-			}
+			if (ITEM_ID.matcher(id).matches()) item.addProperty("id", id);
+			String name = cleanText(entry.rawName, 64);
+			if (!name.isEmpty() && (!item.has("id") || !name.equalsIgnoreCase(id))) item.addProperty("name", name);
 			item.addProperty("qty", entry.quantity);
 			items.add(item);
 		}

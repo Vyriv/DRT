@@ -1,5 +1,6 @@
 package dev.vy.drt.client.sync;
 
+import dev.vy.drt.http.VyrivHttp;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,11 +21,10 @@ final class DrtApi {
 	}
 
 	static HttpRequest send(URI uri, String method, String json, String bearerToken) {
-		HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+		HttpRequest.Builder builder = VyrivHttp.request(uri)
 			.timeout(TIMEOUT)
 			.header("Content-Type", "application/json")
-			.header("Accept", "application/json")
-			.header("User-Agent", "DRT/" + DrtAccount.modVersion());
+			.header("Accept", "application/json");
 		if (!dev.vy.drt.client.sync.auth.DrtSessionAuth.applyAuthHeaders(builder, uri, method)) {
             dev.vy.drt.client.sync.auth.DrtSessionAuth.prefetchAsync();
             throw new IllegalStateException("Minecraft account authentication is pending");

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Immutable search representation of observed loot. Built only when saved history changes. */
@@ -20,6 +21,7 @@ final class LootHistorySearchIndex {
 	private static final Pattern FORMATTING = Pattern.compile("(?i)[§&][0-9A-FK-ORX]");
 	private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
 	private static final Pattern SPACES = Pattern.compile("\\s+");
+	private static final Set<String> WITHER_BLADE_SCROLL_NAMES = Set.of("implosion", "wither shield", "shadow warp");
 
 	record Chest(String key, List<DungeonLootEntry> entries) {
 		Chest {
@@ -118,18 +120,27 @@ final class LootHistorySearchIndex {
 	}
 
 	static String firstMatchingChest(LootHistoryProjection.RunEntry run, String rawQuery, boolean includeUnopened) {
+		return firstMatchingChest(run, rawQuery, includeUnopened, entry -> entry.rawName);
+	}
+
+	static String firstMatchingChest(LootHistoryProjection.RunEntry run, String rawQuery, boolean includeUnopened,
+		Function<DungeonLootEntry, String> label) {
 		if (run == null || normalize(rawQuery).isBlank()) return null;
 		for (LootHistoryProjection.ChestOption option : run.chestOptions()) {
-			if ((option.purchased() || includeUnopened) && matchesChestOption(option, rawQuery)) return option.chestTitle();
+			if ((option.purchased() || includeUnopened) && matchesChestOption(option, rawQuery, label)) return option.chestTitle();
 		}
 		return null;
 	}
 
 	static boolean matchesChestOption(LootHistoryProjection.ChestOption option, String rawQuery) {
+		return matchesChestOption(option, rawQuery, entry -> entry.rawName);
+	}
+
+	static boolean matchesChestOption(LootHistoryProjection.ChestOption option, String rawQuery, Function<DungeonLootEntry, String> label) {
 		DungeonRunRecord record = option == null ? null : option.record();
 		if (record == null || record.lootEntries == null || normalize(rawQuery).isBlank()) return false;
 		for (DungeonLootEntry entry : record.lootEntries) {
-			if (entry != null && matchesItem(entry.rawName, entry.itemId, rawQuery)) return true;
+			if (entry != null && matchesItem(label.apply(entry), entry.itemId, rawQuery)) return true;
 		}
 		return false;
 	}
@@ -146,6 +157,9 @@ final class LootHistorySearchIndex {
 		String name = normalize(entry.rawName);
 		String id = normalize(entry.itemId == null ? "" : entry.itemId.replace('_', ' '));
 		String enchant = id.startsWith("enchantment ") ? " enchanted book " + id.substring("enchantment ".length()) : "";
-		return SPACES.matcher((name + " " + id + enchant).trim()).replaceAll(" ");
+		String alias = WITHER_BLADE_SCROLL_NAMES.contains(id) ? id
+			: WITHER_BLADE_SCROLL_NAMES.contains(name) ? name : "";
+		String scroll = alias.isEmpty() ? "" : " " + alias + " scroll";
+		return SPACES.matcher((name + " " + id + enchant + scroll).trim()).replaceAll(" ");
 	}
 }

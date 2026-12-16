@@ -37,6 +37,27 @@ class OverviewDashboardDataTest {
 		assertEquals(240_000L, snapshot.bestRunTimeMs());
 		assertEquals(300_000L, snapshot.worstRunTimeMs());
 		assertEquals(1, snapshot.graphPoints().size());
+		assertEquals("M7 #1", snapshot.graphPoints().getFirst().runLabel());
+	}
+
+	@Test
+	void durationChartUsesHistoryNumbersOutsideItsDateAndTimingFilters() {
+		long day = 86_400_000L;
+		var old = completion("old", day, "F7", 240_000L);
+		var untimed = completion("untimed", 8 * day, "F7", 0L);
+		var recent = completion("recent", 9 * day, "F7", 240_000L);
+		var master = completion("master", 9 * day + 1, "M7", 300_000L);
+		var runs = List.of(recent, old, master, untimed);
+
+		var allFloors = OverviewDashboardData.build(runs, List.of(), OverviewDashboardData.Metric.RUN_TIME,
+			OverviewDashboardData.TimeRange.DAYS_7, null, 10 * day);
+		var floorOnly = OverviewDashboardData.build(runs, List.of(), OverviewDashboardData.Metric.RUN_TIME,
+			OverviewDashboardData.TimeRange.DAYS_7, "F7", 10 * day);
+
+		assertEquals(List.of("F7 #3", "M7 #1"),
+			allFloors.graphPoints().stream().map(OverviewDashboardData.Point::runLabel).toList());
+		assertEquals("F7 #3", floorOnly.graphPoints().getFirst().runLabel());
+		assertEquals("F7 #3", floorOnly.recentRuns().getFirst().number().label());
 	}
 
 	@Test

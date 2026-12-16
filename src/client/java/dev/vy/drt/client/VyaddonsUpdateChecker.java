@@ -1,5 +1,6 @@
 package dev.vy.drt.client;
 
+import dev.vy.drt.http.VyrivHttp;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -36,7 +37,6 @@ public final class VyaddonsUpdateChecker {
 	private static final String SELF = "drt";
 	private static final Duration TIMEOUT = Duration.ofSeconds(3);
 	private static final String UPDATE_URL = "https://api.vyriv.dev/v1/updates";
-	private static final String USER_AGENT = "Vyaddons-Update-Checker";
 	private static final int HEADER_COLOR = 0xAAAAAA;
 	private static final int UP_TO_DATE_COLOR = 0x55FF55;
 	private static final int DISCORD_COLOR = 0x5865F2;
@@ -114,13 +114,12 @@ public final class VyaddonsUpdateChecker {
 
 	private static CompletableFuture<Map<String, String>> fetchLatestVersions() {
 		try {
-			HttpRequest request = HttpRequest.newBuilder(URI.create(UPDATE_URL))
+			HttpRequest request = VyrivHttp.updateRequest(URI.create(UPDATE_URL))
 				.timeout(TIMEOUT)
-				.header("User-Agent", USER_AGENT)
 				.header("Accept", "application/json")
 				.GET()
 				.build();
-			return HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+			return HTTP.sendAsync(request, VyrivHttp.textBody())
 				.thenApply(VyaddonsUpdateChecker::parseVersions)
 				.exceptionally(error -> null);
 		} catch (RuntimeException exception) {

@@ -46,8 +46,8 @@ class DrtCommandsTest {
 	void onlyTheAgreedCommandsAreRegistered() {
 		assertEquals(Set.of("drt"), childNames(dispatcher.getRoot()));
 		CommandNode<Object> drt = dispatcher.getRoot().getChild("drt");
-		assertEquals(Set.of("runs", "loot", "overlay", "config", "settings", "debug"), childNames(drt));
-		assertEquals(Set.of("copyreport", "savereplay", "exportbug", "reprice", "openfolder", "copyzip"),
+		assertEquals(Set.of("runs", "loot", "overlay", "config", "settings", "export", "import", "debug"), childNames(drt));
+		assertEquals(Set.of("copyreport", "savereplay", "exportbug", "reprice", "renumber", "openfolder", "copyzip"),
 			childNames(drt.getChild("debug")));
 	}
 
@@ -58,6 +58,32 @@ class DrtCommandsTest {
 			"drtfontstress", "drtfontstress on")) {
 			assertThrows(CommandSyntaxException.class, () -> dispatcher.execute(removed, new Object()), removed);
 		}
+		assertTrue(recorder.calls.isEmpty());
+	}
+
+	@Test
+	void transferFormsAndModeCompletion() throws CommandSyntaxException {
+		String code = "DRT-ab_C-" + "a".repeat(17);
+		String input = "drt import " + code + " ";
+		for (String command : List.of("drt export", input + "override", input + "combine")) {
+			assertEquals(1, dispatcher.execute(command, new Object()));
+		}
+		assertEquals(List.of("export", "override " + code + " | " + input + "override",
+			"combine " + code + " | " + input + "combine"), recorder.calls);
+		assertEquals(List.of("combine", "override"), dispatcher.getCompletionSuggestions(dispatcher.parse(input, new Object()))
+			.join().getList().stream().map(suggestion -> suggestion.getText()).toList());
+	}
+
+	@Test
+	void invalidImportSyntaxDoesNotEchoCodesOrStartTransfers() {
+		String code = "DRT-" + "a".repeat(22);
+		for (String command : List.of("drt import", "drt import " + code, "drt import " + code + " replace",
+			"drt debug import combine " + code, "drt debug export")) {
+			assertThrows(CommandSyntaxException.class, () -> dispatcher.execute(command, new Object()));
+		}
+		var invalid = assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("drt import bad combine", new Object()));
+		assertEquals("Enter a valid DRT export code after /drt import.", DrtCommands.importError(invalid));
+		assertNull(invalid.getInput());
 		assertTrue(recorder.calls.isEmpty());
 	}
 
@@ -84,10 +110,19 @@ class DrtCommandsTest {
 	}
 
 	@Test
+	void renumberRunsWithoutArgumentsAndCanBeRepeated() throws CommandSyntaxException {
+		assertEquals(1, dispatcher.execute("drt debug renumber", new Object()));
+		assertEquals(1, dispatcher.execute("drt debug renumber", new Object()));
+		assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("drt debug renumber F7", new Object()));
+		assertEquals(List.of("renumber", "renumber"), recorder.calls);
+	}
+
+	@Test
 	void commandsDoNothingOutsideAWorld() throws CommandSyntaxException {
 		recorder.inGame = false;
 		assertEquals(0, dispatcher.execute("drt loot", new Object()));
 		assertEquals(0, dispatcher.execute("drt debug exportbug abc123", new Object()));
+		assertEquals(0, dispatcher.execute("drt debug renumber", new Object()));
 		assertTrue(recorder.calls.isEmpty());
 		assertNull(recorder.lastTab);
 	}
@@ -118,6 +153,12 @@ class DrtCommandsTest {
 		}
 
 		@Override
+		public boolean exportHistory() { return record("export"); }
+
+		@Override
+		public boolean importHistory(String mode, String code, String command) { return record(mode + " " + code + " | " + command); }
+
+		@Override
 		public boolean copyReport(String reportId) {
 			return record("copyreport " + reportId);
 		}
@@ -135,6 +176,11 @@ class DrtCommandsTest {
 		@Override
 		public boolean reprice(Integer chestNumber) {
 			return record("reprice " + chestNumber);
+		}
+
+		@Override
+		public boolean renumber(Object source) {
+			return record("renumber");
 		}
 
 		@Override

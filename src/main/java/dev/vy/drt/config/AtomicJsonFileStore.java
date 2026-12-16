@@ -19,6 +19,14 @@ public final class AtomicJsonFileStore {
 	}
 
 	public static void writeCrashSafe(Path path, Gson gson, Object value, boolean preserveMalformedPrimary) throws IOException {
+		writeCrashSafe(path, gson, value, true, preserveMalformedPrimary);
+	}
+
+	static void writeWithoutBackup(Path path, Gson gson, Object value) throws IOException {
+		writeCrashSafe(path, gson, value, false, false);
+	}
+
+	private static void writeCrashSafe(Path path, Gson gson, Object value, boolean backupPrimary, boolean preserveMalformedPrimary) throws IOException {
 		if (path == null) throw new IOException("Missing config path");
 		if (gson == null) throw new IOException("Missing Gson");
 		if (path.getParent() != null) Files.createDirectories(path.getParent());
@@ -27,7 +35,7 @@ public final class AtomicJsonFileStore {
 		String json = gson.toJson(value);
 		writeAndSync(temp, json);
 		JsonParser.parseString(Files.readString(temp, StandardCharsets.UTF_8));
-		if (Files.exists(path)) {
+		if (backupPrimary && Files.exists(path)) {
 			if (preserveMalformedPrimary) {
 				Path malformed = path.resolveSibling(path.getFileName() + ".malformed-" + DateTimeFormatter.ISO_INSTANT.format(Instant.now()).replace(':', '-'));
 				Files.copy(path, malformed, StandardCopyOption.REPLACE_EXISTING);

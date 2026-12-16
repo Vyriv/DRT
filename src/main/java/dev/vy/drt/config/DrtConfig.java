@@ -17,6 +17,8 @@ public final class DrtConfig implements Cloneable {
 	/** When false, essence items contribute 0 to profit calculations. */
 	public boolean essenceCountsTowardProfit = true;
 	public int legacyRunsCompleted;
+	/** An override is not a request to delete uploads absent from the replacement history. */
+	public java.util.Set<String> debugRetainedIds = new java.util.HashSet<>();
 	public Map<String, Integer> floorRunCounts = new LinkedHashMap<>();
 	/** Lifetime accumulated run duration per floor, in milliseconds. */
 	public Map<String, Long> floorRunTimeMs = new LinkedHashMap<>();
@@ -80,6 +82,7 @@ public final class DrtConfig implements Cloneable {
 	DrtConfig snapshot() {
 		try {
 			DrtConfig copy = (DrtConfig) super.clone();
+			copy.debugRetainedIds = new java.util.HashSet<>(debugRetainedIds);
 			copy.floorRunCounts = new LinkedHashMap<>(floorRunCounts);
 			copy.floorRunTimeMs = new LinkedHashMap<>(floorRunTimeMs);
 			copy.runHistory = runHistory.stream().map(DungeonRunRecord::copy).toList();

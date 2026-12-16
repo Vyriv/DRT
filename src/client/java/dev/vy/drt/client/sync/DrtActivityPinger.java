@@ -1,5 +1,6 @@
 package dev.vy.drt.client.sync;
 
+import dev.vy.drt.http.VyrivHttp;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -63,7 +64,7 @@ public final class DrtActivityPinger {
 				scheduleRetry();
 				return;
 			}
-			DrtApi.HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+			DrtApi.HTTP.sendAsync(request, VyrivHttp.textBody())
 			.whenComplete((response, error) -> {
 				inFlight = false;
 				if (response != null && response.statusCode() == 401) {

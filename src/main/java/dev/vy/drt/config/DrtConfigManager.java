@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vy.drt.DungeonRunTracker;
+import dev.vy.drt.history.FloorRunNumbering;
 import dev.vy.drt.history.ManualRecords;
 import dev.vy.drt.history.RunOwnership;
 import dev.vy.drt.history.RunHistoryLinks;
@@ -124,7 +125,7 @@ public final class DrtConfigManager {
 					loaded.floorRunCounts.put("M5", loaded.legacyRunsCompleted);
 				}
 				if (normalizeRunHistory(loaded)) migrated = true;
-				if (normalizeRunCompletions(loaded)) migrated = true;
+				if (RunCompletionHistory.normalize(loaded)) migrated = true;
 				if (recoverPersistedRunOwnership(loaded)) migrated = true;
 				if (ManualRecords.markLegacy(loaded.runHistory, loaded.runCompletions)) migrated = true;
 				if (restoreFloorRunCountsFromCompletions(loaded)) migrated = true;
@@ -182,6 +183,23 @@ public final class DrtConfigManager {
 		}
 	}
 
+	public static synchronized String debugExport() {
+		return DebugHistory.export(config);
+	}
+
+	public static synchronized void debugImport(String payload, boolean combine) throws IOException {
+		DrtConfig candidate = DebugHistory.prepare(config, payload, combine);
+		normalizeRunHistory(candidate);
+		RunCompletionHistory.normalize(candidate);
+		synchronized (CONFIG_IO_LOCK) {
+			DebugHistory.persist(CONFIG_PATH, candidate);
+			config = candidate;
+			primaryConfigMalformed = false;
+			persistedGeneration = ++generation;
+			historyRevision++;
+		}
+	}
+
 	public static synchronized DrtConfig getConfig() {
 		return config;
 	}
@@ -232,9 +250,15 @@ public final class DrtConfigManager {
 		return records;
 	}
 
-	/** Changes whenever persisted loot history is loaded or mutated. */
+	/** Changes when history is loaded, mutated, or its display projections need rebuilding. */
 	public static synchronized long historyRevision() {
 		return historyRevision;
+	}
+
+	public static synchronized FloorRunNumbering renumberHistory() {
+		FloorRunNumbering numbering = FloorRunNumbering.build(config.runCompletions, config.runHistory);
+		historyRevision++;
+		return numbering;
 	}
 
 	public static synchronized List<DungeonRunCompletionRecord> getRunCompletions() {
@@ -317,10 +341,11 @@ public final class DrtConfigManager {
 		DungeonRunCompletionRecord stored = record.copy();
 		stored.normalize();
 		if (stored.completionFingerprint == null || stored.completionFingerprint.isBlank()) {
-			stored.completionFingerprint = completionFingerprint(stored);
+			stored.completionFingerprint = RunCompletionHistory.fingerprint(stored);
 		}
 		for (DungeonRunCompletionRecord existing : config.runCompletions) {
 			if (existing == null) continue;
+			if (existing.debugImported) continue;
 			existing.normalize();
 			boolean sameFingerprint = sameStableId(existing.completionFingerprint, stored.completionFingerprint);
 			boolean sameRunSession = sameStableId(existing.runSessionId, stored.runSessionId);
@@ -343,7 +368,7 @@ public final class DrtConfigManager {
 		if (stored.completionId == null || stored.completionId.isBlank()) {
 			stored.completionId = "completion-" + UUID.randomUUID();
 		}
-		if (stored.playerUuid == null) stored.playerUuid = currentAccountUuid();
+		if (!stored.debugImported && stored.playerUuid == null) stored.playerUuid = currentAccountUuid();
 		ChestOfferPersistence.attachPending(config, stored);
 		config.runCompletions.add(stored);
 		config.floorRunCounts.merge(stored.floor, 1, Integer::sum);
@@ -376,7 +401,7 @@ public final class DrtConfigManager {
 		stored.normalizeCostBreakdown();
 		if (isLinkedSource(stored.runLinkSource)) {
 			DungeonRunCompletionRecord owner = findCompletion(stored.linkedRunId);
-			if (owner == null) {
+			if (owner == null || owner.debugImported) {
 				DungeonRunTracker.LOGGER.warn("[DRT] Rejected chest with missing persisted owner: linkedRunId={} chest={}", stored.linkedRunId, stored.chestTitle);
 				return RunRecordCommitDecision.CONFLICT;
 			}
@@ -416,7 +441,7 @@ public final class DrtConfigManager {
 	private static void assignPersistentIds(DungeonRunRecord stored, DungeonRunRecord existing) {
 		if (stored == null) return;
 		if (existing != null) stored.manual = ManualRecord.merge(existing.manual, stored.manual);
-		if (stored.playerUuid == null || stored.playerUuid.isBlank()) {
+		if (!stored.debugImported && (stored.playerUuid == null || stored.playerUuid.isBlank())) {
 			stored.playerUuid = existing != null && existing.playerUuid != null && !existing.playerUuid.isBlank()
 				? existing.playerUuid
 				: currentAccountUuid();
@@ -476,17 +501,6 @@ public final class DrtConfigManager {
 		LinkedHashMap<String, Integer> counts = lootCounts(record);
 		counts.forEach((key, quantity) -> sb.append(key).append('=').append(quantity).append(';'));
 		return UUID.nameUUIDFromBytes(sb.toString().getBytes(StandardCharsets.UTF_8)).toString();
-	}
-
-	private static String completionFingerprint(DungeonRunCompletionRecord record) {
-		if (record == null) return "";
-		String payload = normalizeText(record.runSessionId) + '|'
-			+ record.completedAtEpochMillis + '|'
-			+ normalizeText(record.mode) + '|'
-			+ normalizeText(record.floor) + '|'
-			+ normalizeText(record.grade) + '|'
-			+ Math.max(0L, record.runTimeMs);
-		return UUID.nameUUIDFromBytes(payload.getBytes(StandardCharsets.UTF_8)).toString();
 	}
 
 	public static synchronized void updateFloorRunCount(String floor, int count) {
@@ -696,6 +710,9 @@ public final class DrtConfigManager {
 			DungeonRunRecord existing = config.runHistory.get(i);
 			if (!matchesRunRecord(existing, matchKey)) continue;
 			DungeonRunRecord stored = replacement.copy();
+			stored.debugImported = existing.debugImported;
+			stored.playerUuid = existing.playerUuid;
+			stored.recordId = existing.recordId;
 			stored.timestampEpochMillis = existing.timestampEpochMillis;
 			stored.chestNumber = existing.chestNumber;
 			stored.runNumber = existing.runNumber;
@@ -930,85 +947,6 @@ public final class DrtConfigManager {
 		return changed;
 	}
 
-	private static boolean normalizeRunCompletions(DrtConfig loaded) {
-		if (loaded.runCompletions == null) {
-			loaded.runCompletions = new ArrayList<>();
-			return true;
-		}
-		boolean changed = false;
-		Map<String, DungeonRunCompletionRecord> byFingerprint = new HashMap<>();
-		Map<String, DungeonRunCompletionRecord> byRunSession = new HashMap<>();
-		for (int i = loaded.runCompletions.size() - 1; i >= 0; i--) {
-			DungeonRunCompletionRecord record = loaded.runCompletions.get(i);
-			if (record == null) {
-				loaded.runCompletions.remove(i);
-				changed = true;
-				continue;
-			}
-			String beforeId = record.completionId;
-			String beforeFingerprint = record.completionFingerprint;
-			record.normalize();
-			if (record.completionFingerprint.isBlank()) {
-				record.completionFingerprint = completionFingerprint(record);
-			}
-			if (record.completionId.isBlank()) {
-				record.completionId = "completion-" + UUID.randomUUID();
-			}
-			DungeonRunCompletionRecord keptFingerprint = record.completionFingerprint.isBlank() ? null : byFingerprint.putIfAbsent(record.completionFingerprint, record);
-			DungeonRunCompletionRecord keptRunSession = record.runSessionId.isBlank() ? null : byRunSession.putIfAbsent(record.runSessionId, record);
-			if (keptFingerprint != null || keptRunSession != null) {
-				DungeonRunCompletionRecord kept = keptFingerprint != null ? keptFingerprint : keptRunSession;
-				mergeCompletion(kept, record);
-				loaded.runCompletions.remove(i);
-				changed = true;
-				continue;
-			}
-			if (!sameText(beforeId, record.completionId) || !sameText(beforeFingerprint, record.completionFingerprint)) {
-				changed = true;
-			}
-		}
-		return changed;
-	}
-
-	private static void mergeCompletion(DungeonRunCompletionRecord kept, DungeonRunCompletionRecord incoming) {
-		if (kept == null || incoming == null) return;
-		kept.manual = ManualRecord.merge(kept.manual, incoming.manual);
-		if ((kept.playerUuid == null || kept.playerUuid.isBlank()) && incoming.playerUuid != null) kept.playerUuid = incoming.playerUuid;
-		if (!kept.hasRecordedScore() && incoming.hasRecordedScore()) {
-			kept.score = incoming.score;
-			kept.scoreRecorded = incoming.scoreRecorded;
-		}
-		if (incoming.runTimeEvidenceRank() > kept.runTimeEvidenceRank()) {
-			kept.runTimeMs = incoming.runTimeMs;
-			kept.runTimeSource = incoming.runTimeSource;
-			kept.runTimeEvidence = incoming.runTimeEvidence;
-		}
-		kept.partyMembers = PartyMemberReconciler.reconcile(kept.partyMembers, incoming.partyMembers).members();
-		if (kept.chestOffers == null) kept.chestOffers = new ArrayList<>();
-		if (incoming.chestOffers == null) return;
-		for (DungeonChestOffer offer : incoming.chestOffers) {
-			if (offer == null) continue;
-			DungeonChestOffer existing = null;
-			for (DungeonChestOffer candidate : kept.chestOffers) {
-				if (candidate != null && candidate.chestTitle.equalsIgnoreCase(offer.chestTitle)) {
-					existing = candidate;
-					break;
-				}
-			}
-			if (existing == null) {
-				kept.chestOffers.add(offer.copy());
-			} else {
-				existing.purchased |= offer.purchased;
-				if ((existing.lootEntries == null || existing.lootEntries.isEmpty()) && offer.lootEntries != null && !offer.lootEntries.isEmpty()) {
-					int index = kept.chestOffers.indexOf(existing);
-					DungeonChestOffer replacement = offer.copy();
-					replacement.purchased |= existing.purchased;
-					kept.chestOffers.set(index, replacement);
-				}
-			}
-		}
-	}
-
 	static boolean recoverPersistedRunOwnership(DrtConfig loaded) {
 		return RunOwnership.recoverPersistedChestOwners(loaded, COMPLETION_SESSION_DEDUP_WINDOW_MS);
 	}
@@ -1018,7 +956,7 @@ public final class DrtConfigManager {
 		boolean changed = false;
 		for (int i = 0; i < records.size(); i++) {
 			DungeonRunRecord left = records.get(i);
-			if (left == null) continue;
+			if (left == null || left.debugImported) continue;
 			for (int j = records.size() - 1; j > i; j--) {
 				DungeonRunRecord right = records.get(j);
 				if (!RunRecordDeduplicator.areDuplicateLootRecords(left, right)) continue;

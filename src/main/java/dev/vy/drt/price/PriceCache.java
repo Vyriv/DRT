@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vy.drt.DungeonRunTracker;
+import dev.vy.drt.http.VyrivHttp;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -152,11 +153,12 @@ public final class PriceCache {
 	}
 
 	private static void refresh() throws IOException, InterruptedException {
-		HttpRequest request = HttpRequest.newBuilder(PRICES_URI)
+		HttpRequest request = VyrivHttp.request(PRICES_URI)
 			.timeout(REQUEST_TIMEOUT)
 			.GET()
 			.build();
-		HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+		HttpResponse<String> response = HTTP_CLIENT.send(request, VyrivHttp.textBody());
+		if (VyrivHttp.restrictionMessage(response.statusCode(), response.body()) != null) return;
 		if (response.statusCode() < 200 || response.statusCode() >= 300) {
 			throw new IOException("Unexpected price response status: " + response.statusCode());
 		}

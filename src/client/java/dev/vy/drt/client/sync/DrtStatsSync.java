@@ -1,5 +1,6 @@
 package dev.vy.drt.client.sync;
 
+import dev.vy.drt.http.VyrivHttp;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -47,6 +48,8 @@ public final class DrtStatsSync {
 	private static volatile String lastUuid;
 	private static int failures;
 	private static volatile String lastStatus = "Waiting for new records.";
+	private static final long RESTRICTION_RECHECK_MS = 60_000L;
+	private static long registrationRestrictedUntil;
 
 	private DrtStatsSync() {
 	}
@@ -106,8 +109,9 @@ public final class DrtStatsSync {
 	/** One upload step; returns how long to wait before the next one. */
 	private static long syncOnce(Minecraft client, String uuid, long since) throws IOException, InterruptedException {
 		List<StatsUploadPlanner.Upload> pending = pending(uuid, since);
-		List<String> retract = StatsUploadPlanner.retractions(DrtConfigManager.getRunCompletions(),
-			DrtConfigManager.getRunHistory(), DrtSyncState.uploaded(uuid));
+		List<String> retract = new java.util.ArrayList<>(StatsUploadPlanner.retractions(DrtConfigManager.getRunCompletions(),
+			DrtConfigManager.getRunHistory(), DrtSyncState.uploaded(uuid)));
+		retract.removeAll(DrtConfigManager.getConfig().debugRetainedIds);
 		if (pending.isEmpty() && retract.isEmpty()) {
 			failures = 0;
 			lastStatus = DrtSyncState.historicalImportEnabled(uuid) ? "Statistics and selected history are up to date." : "Statistics are up to date.";
@@ -115,8 +119,10 @@ public final class DrtStatsSync {
 		}
 		String token = DrtSyncState.token(uuid);
 		if (token == null) {
+			long remaining = registrationRestrictedUntil - System.currentTimeMillis();
+			if (remaining > 0) return remaining;
 			token = register(uuid);
-			if (token == null) return retryDelay();
+			if (token == null) return Math.max(retryDelay(), registrationRestrictedUntil - System.currentTimeMillis());
 		}
 
 		JsonArray runs = new JsonArray();
@@ -137,7 +143,12 @@ public final class DrtStatsSync {
 			retractBatch.forEach(ids::add);
 			body.add("retract", ids);
 		}
-		HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.post(SYNC_URI, body.toString(), token), HttpResponse.BodyHandlers.ofString());
+		HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.post(SYNC_URI, body.toString(), token), VyrivHttp.textBody());
+		String restriction = VyrivHttp.restrictionMessage(response.statusCode(), response.body());
+		if (restriction != null) {
+			lastStatus = restriction;
+			return RESTRICTION_RECHECK_MS;
+		}
 		return switch (response.statusCode()) {
 			case 200 -> {
 				StatsSyncResponse result = StatsSyncResponse.parse(response.body());
@@ -178,7 +189,13 @@ public final class DrtStatsSync {
 	private static String register(String uuid) throws IOException, InterruptedException {
 		JsonObject body = new JsonObject();
 		body.addProperty("uuid", uuid);
-		HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.post(REGISTER_URI, body.toString(), null), HttpResponse.BodyHandlers.ofString());
+		HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.post(REGISTER_URI, body.toString(), null), VyrivHttp.textBody());
+		String restriction = VyrivHttp.restrictionMessage(response.statusCode(), response.body());
+		if (restriction != null) {
+			lastStatus = restriction;
+			registrationRestrictedUntil = System.currentTimeMillis() + RESTRICTION_RECHECK_MS;
+			return null;
+		}
 		if (response.statusCode() != 200) {
 			lastStatus = "Statistics registration failed with HTTP " + response.statusCode() + ". Retrying automatically.";
 			return null;
@@ -322,7 +339,7 @@ public final class DrtStatsSync {
 		if (token == null) return "§a[DRT] Statistics Sharing is OFF. §7This installation holds no uploads for " + name + ".";
 		try {
 			HttpRequest request = DrtApi.send(ME_URI, "DELETE", null, token);
-			HttpResponse<String> response = DrtApi.HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = DrtApi.HTTP.send(request, VyrivHttp.textBody());
 			if (response.statusCode() == 401) {
                 dev.vy.drt.client.sync.auth.DrtSessionAuth.invalidate();
                 return "§c[DRT] Account authentication expired. No deletion was confirmed. Try again shortly.";

@@ -6,6 +6,7 @@ import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.InvalidCredentialsException;
 
 import dev.vy.drt.DungeonRunTracker;
+import dev.vy.drt.http.VyrivHttp;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -80,7 +81,7 @@ public final class DrtSessionAuth {
 	}
 
 	static volatile RenewTransport renewTransport = request -> {
-		HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+		HttpResponse<String> response = HTTP.send(request, VyrivHttp.textBody());
 		return new RenewReply(response.statusCode(), response.body() == null ? "" : response.body(), responseOrigin(response));
 	};
 	static volatile RequestSigner requestSigner = transcript -> DrtInstallKey.load().sign(transcript);
@@ -526,7 +527,7 @@ public final class DrtSessionAuth {
 		long startedAtMillis = System.currentTimeMillis();
 		RenewReply reply;
 		try {
-			HttpRequest.Builder builder = HttpRequest.newBuilder(AUTH_REFRESH_URI)
+			HttpRequest.Builder builder = VyrivHttp.request(AUTH_REFRESH_URI)
 				.timeout(TIMEOUT)
 				.header("Content-Type", "application/json")
 				.header("Accept", "application/json")
@@ -645,7 +646,7 @@ public final class DrtSessionAuth {
 			String publicKey = installKey.publicKey();
 			String challengeBody = "{\"username\":\"" + escapeJson(username)
 				+ "\",\"publicKey\":\"" + publicKey + "\",\"protocol\":2}";
-			HttpRequest challengeRequest = HttpRequest.newBuilder(AUTH_CHALLENGE_URI)
+			HttpRequest challengeRequest = VyrivHttp.request(AUTH_CHALLENGE_URI)
 				.timeout(TIMEOUT)
 				.header("Content-Type", "application/json")
 				.header("Accept", "application/json")
@@ -653,7 +654,7 @@ public final class DrtSessionAuth {
 				.POST(HttpRequest.BodyPublishers.ofString(challengeBody, StandardCharsets.UTF_8))
 				.build();
 			logAuthStage(correlationId, "challenge_request_started", authStartedAtMillis, null);
-			HttpResponse<String> challengeResponse = HTTP.send(challengeRequest, HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> challengeResponse = HTTP.send(challengeRequest, VyrivHttp.textBody());
 			logAuthStage(
 				correlationId,
 				"challenge_response",
@@ -733,7 +734,7 @@ public final class DrtSessionAuth {
 				+ "\",\"publicKey\":\"" + publicKey
 				+ "\",\"signature\":\"" + signature
 				+ "\",\"protocol\":2}";
-			HttpRequest request = HttpRequest.newBuilder(AUTH_URI)
+			HttpRequest request = VyrivHttp.request(AUTH_URI)
 				.timeout(TIMEOUT)
 				.header("Content-Type", "application/json")
 				.header("Accept", "application/json")
@@ -741,14 +742,14 @@ public final class DrtSessionAuth {
 				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
 				.build();
 			logAuthStage(correlationId, "exchange_request_started", authStartedAtMillis, null);
-			HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = HTTP.send(request, VyrivHttp.textBody());
 			int status = response.statusCode();
 			logAuthStage(correlationId, "exchange_response", authStartedAtMillis, status, responseOrigin(response));
 			if (status == 502 || status == 504) {
 				// The API keeps the signed challenge available after transient Mojang
 				// failures. Retry this exact exchange once without another joinServer call.
 				logAuthStage(correlationId, "exchange_retry_started", authStartedAtMillis, status);
-				response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+				response = HTTP.send(request, VyrivHttp.textBody());
 				status = response.statusCode();
 				logAuthStage(
 					correlationId,

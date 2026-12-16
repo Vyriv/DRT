@@ -112,6 +112,20 @@ class LootHistorySearchIndexTest {
 	}
 
 	@Test
+	void scrollAliasSearchesChestOptionsAndAggregateItemsWithLegacyIds() {
+		for (var scroll : Map.of("Implosion", "IMPLOSION", "Wither Shield", "WITHER_SHIELD",
+			"Shadow Warp", "SHADOW_WARP").entrySet()) {
+			DungeonRunRecord record = run("F7", scroll.getKey(), scroll.getValue());
+			var projected = LootHistoryProjection.projectRuns(List.of(record), List.of()).getFirst();
+			assertTrue(LootHistorySearchIndex.matchesRun(projected, "ScRoLL", false));
+			assertTrue(LootHistorySearchIndex.matchesItem(scroll.getKey(), scroll.getValue(), "scroll"));
+			assertTrue(LootHistorySearchIndex.matchesItem(scroll.getKey(), null, scroll.getKey() + " scroll"));
+			assertEquals(Set.of("F7"), new LootHistorySearchIndex(List.of(record), Map.of()).search("scroll").matchingFloors());
+		}
+		assertFalse(LootHistorySearchIndex.matchesItem("Wither Essence", "ESSENCE_WITHER", "scroll"));
+	}
+
+	@Test
 	void rebuiltIndexReflectsUpdatesAndEmptyQueryRestoresEverything() {
 		DungeonRunRecord run = run("M1", "Hot Potato Book", "HOT_POTATO_BOOK");
 		LootHistorySearchIndex before = new LootHistorySearchIndex(List.of(run), Map.of());

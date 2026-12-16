@@ -2,6 +2,7 @@ package dev.vy.drt.client.cosmetics;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.vy.drt.DungeonRunTracker;
+import dev.vy.drt.http.VyrivHttp;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -9,6 +10,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -68,13 +70,14 @@ final class CapeTextureManager {
 			if (!"https".equalsIgnoreCase(uri.getScheme())) {
 				throw new IOException("cape URL must use https");
 			}
-			HttpRequest request = HttpRequest.newBuilder()
-				.uri(uri)
+			String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+			boolean vyrivHost = host.equals("vyriv.dev") || host.endsWith(".vyriv.dev") || host.equals("vyriv.github.io");
+			HttpRequest request = (vyrivHost ? VyrivHttp.request(uri) : HttpRequest.newBuilder(uri))
 				.timeout(Duration.ofSeconds(15))
 				.header("accept", "image/png,image/*;q=0.8,*/*;q=0.1")
 				.GET()
 				.build();
-			HttpResponse<byte[]> response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
+			HttpResponse<byte[]> response = HTTP.send(request, VyrivHttp.binaryBody());
 			if (response.statusCode() != 200) {
 				throw new IOException("unexpected HTTP " + response.statusCode());
 			}

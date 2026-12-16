@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vy.drt.DungeonRunTracker;
+import dev.vy.drt.http.VyrivHttp;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -80,15 +81,14 @@ public final class CosmeticsContentManager {
 	}
 
 	private static PeopleContent fetchRemotePeopleContent() throws Exception {
-		HttpRequest request = HttpRequest.newBuilder()
-				.uri(cacheBustedUri())
+		HttpRequest request = VyrivHttp.request(cacheBustedUri())
 				.timeout(Duration.ofSeconds(10))
 				.header("accept", "application/json,*/*")
 				.header("cache-control", "no-cache, no-store, max-age=0")
 				.header("pragma", "no-cache")
 				.GET()
 				.build();
-		HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+		HttpResponse<String> response = HTTP.send(request, VyrivHttp.textBody());
 		if (response.statusCode() != 200) {
 			throw new IllegalStateException("unexpected HTTP " + response.statusCode());
 		}

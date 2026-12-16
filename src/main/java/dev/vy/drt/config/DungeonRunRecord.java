@@ -26,6 +26,8 @@ public final class DungeonRunRecord {
 	public String linkedRunId = "";
 	/** Undashed Minecraft UUID of the account that opened the chest; null for records written before accounts were stored. */
 	public String playerUuid;
+	/** Imported for diagnosis. Never eligible for sync, even after edits or a legacy claim. */
+	public boolean debugImported;
 	/** {@link ManualRecord#CREATED} or {@link ManualRecord#EDITED} once the player made or changed this chest; never cleared. */
 	public String manual;
 	public long timestampEpochMillis;
@@ -89,6 +91,7 @@ public final class DungeonRunRecord {
 		copy.commitFingerprint = commitFingerprint == null ? "" : commitFingerprint;
 		copy.runLinkSource = runLinkSource;
 		copy.linkedRunId = linkedRunId == null ? "" : linkedRunId;
+		copy.debugImported = debugImported;
 		copy.playerUuid = playerUuid == null || playerUuid.isBlank() ? null : playerUuid;
 		copy.manual = ManualRecord.normalize(manual);
 		copy.financialsKnown = financialsKnown;

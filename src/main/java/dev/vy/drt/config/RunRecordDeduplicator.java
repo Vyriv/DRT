@@ -41,6 +41,10 @@ public final class RunRecordDeduplicator {
 
 	private static DuplicateKind duplicateKind(DungeonRunRecord left, DungeonRunRecord right) {
 		if (left == null || right == null) return DuplicateKind.NONE;
+		if (left.debugImported || right.debugImported) {
+			// Imported histories were already deduplicated by owner and stable id.
+			return DuplicateKind.NONE;
+		}
 		// Every chest opened in one Croesus visit shares the visit's timestamp, and low-variety
 		// chests often roll identical loot, so separate opens are told apart by the run they belong to.
 		if (linkedToDifferentRuns(left, right)

@@ -22,7 +22,7 @@ public final class RunsDashboardData {
 	public enum Sort { NEWEST, OLDEST, FASTEST, HIGHEST_SCORE }
 
 	public record Entry(DungeonRunCompletionRecord completion, List<DungeonRunRecord> purchases,
-		long realisedCost, long realisedValue, long realisedProfit, int offerCount) {
+		long realisedCost, long realisedValue, long realisedProfit, int offerCount, FloorRunNumbering.Number number) {
 		public boolean hasPurchase() { return !purchases.isEmpty(); }
 		public DungeonRunRecord primaryPurchase() { return purchases.isEmpty() ? null : purchases.getLast(); }
 	}
@@ -60,10 +60,11 @@ public final class RunsDashboardData {
 		List<DungeonRunCompletionRecord> completionList = completions == null ? List.of() : completions;
 		List<DungeonRunRecord> historyList = history == null ? List.of() : history;
 		Map<DungeonRunRecord, RunHistoryLinks.Link> links = RunHistoryLinks.resolve(historyList, completionList);
-		Map<String, List<DungeonRunRecord>> purchasesByRun = new LinkedHashMap<>();
+		FloorRunNumbering numbering = FloorRunNumbering.build(completionList, historyList, links);
+		Map<DungeonRunCompletionRecord, List<DungeonRunRecord>> purchasesByRun = new java.util.IdentityHashMap<>();
 		for (DungeonRunRecord record : historyList) {
 			RunHistoryLinks.Link link = links.get(record);
-			if (link != null && link.linked()) purchasesByRun.computeIfAbsent(link.runId(), ignored -> new ArrayList<>()).add(record);
+			if (link != null && link.linked()) purchasesByRun.computeIfAbsent(link.completion(), ignored -> new ArrayList<>()).add(record);
 		}
 
 		Set<String> floors = new LinkedHashSet<>();
@@ -75,8 +76,8 @@ public final class RunsDashboardData {
 			if (completion == null) continue;
 			String runFloor = text(completion.floor).toUpperCase(Locale.ROOT);
 			if (!runFloor.isBlank() && !runFloor.equals("UNKNOWN")) floors.add(runFloor);
-			List<DungeonRunRecord> purchases = List.copyOf(purchasesByRun.getOrDefault(completion.runSessionId, List.of()));
-			Entry entry = entry(completion, purchases);
+			List<DungeonRunRecord> purchases = List.copyOf(purchasesByRun.getOrDefault(completion, List.of()));
+			Entry entry = entry(completion, purchases, numbering.forCompletion(completion));
 			allEntries.add(entry);
 			if (!floorFilter.isBlank() && !floorFilter.equals(runFloor)) continue;
 			if (!search.isBlank() && !matches(entry, search)) continue;
@@ -94,7 +95,7 @@ public final class RunsDashboardData {
 		}).thenComparing(String.CASE_INSENSITIVE_ORDER)).toList();
 	}
 
-	private static Entry entry(DungeonRunCompletionRecord completion, List<DungeonRunRecord> purchases) {
+	private static Entry entry(DungeonRunCompletionRecord completion, List<DungeonRunRecord> purchases, FloorRunNumbering.Number number) {
 		long cost = 0L;
 		long value = 0L;
 		long profit = 0L;
@@ -105,7 +106,7 @@ public final class RunsDashboardData {
 			profit += purchase.chestProfitCoins;
 		}
 		int offers = completion.chestOffers == null ? 0 : completion.chestOffers.size();
-		return new Entry(completion, purchases, cost, value, profit, offers);
+		return new Entry(completion, purchases, cost, value, profit, offers, number);
 	}
 
 	private static boolean matches(Entry entry, String query) {
@@ -239,8 +240,7 @@ public final class RunsDashboardData {
 			if (!grade.isBlank() && !grade.equals("?")) { graded++; if (grade.equals("S+")) sPlus++; }
 			String floor = text(completion.floor).toUpperCase(Locale.ROOT);
 			if (!floor.isBlank()) floors.computeIfAbsent(floor, MutableFloor::new).add(completion, time);
-			String id = text(completion.completionId).isBlank() ? text(completion.runSessionId) : completion.completionId;
-			if (!id.isBlank()) completionIds.add(id);
+			completionIds.add(LootHistoryProjection.completionKey(completion));
 		}
 		private Teammate snapshot() {
 			Map<String, FloorPerformance> floorData = new LinkedHashMap<>();

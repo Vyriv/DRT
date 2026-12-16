@@ -33,6 +33,11 @@ A Hypixel SkyBlock Fabric mod that tracks Catacombs and Kuudra runs, chest loot,
 | `/drt loot` | Loot |
 | `/drt overlay` | Overlay settings |
 | `/drt config` / `/drt settings` | Settings |
+| `/drt export` | Copies a single-use export code to your clipboard |
+| `/drt import <code> combine` | Prepares a merge with local history |
+| `/drt import <code> override` | Prepares a replacement of local history |
+
+Click the chat warning's confirmation link or repeat the import command within 60 seconds.
 
 When DRT reports a tracking issue in chat, its links use `/drt debug` commands to open or export the bug report.
 

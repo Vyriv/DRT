@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,6 +63,9 @@ public final class NeuItemResolver {
 	private static final Set<String> FETCHED = ConcurrentHashMap.newKeySet();
 	private static final ConcurrentHashMap<String, ItemStack> RESOLVED_STACKS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, Integer>   RESOLVED_COLORS = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, String> RESOLVED_NAMES = new ConcurrentHashMap<>();
+	private static final AtomicLong NAME_REVISION = new AtomicLong();
+	private static final Pattern FORMATTING = Pattern.compile("(?i)[§&][0-9a-fk-or]");
 	private static final ConcurrentHashMap<Identifier, Boolean> CUSTOM_MODEL_AVAILABILITY = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, String> ATTRIBUTE_SHARD_INTERNAL_NAMES = new ConcurrentHashMap<>(Map.of(
 		"SHARD_BEZAL", "ATTRIBUTE_SHARD_BLAZING_RESISTANCE;1",
@@ -91,6 +95,25 @@ public final class NeuItemResolver {
 	public static Integer getColor(String itemId) {
 		if (itemId == null || itemId.isBlank()) return null;
 		return RESOLVED_COLORS.get(itemId.toUpperCase(Locale.ROOT));
+	}
+
+	public static String getDisplayName(String itemId) {
+		return itemId == null ? null : RESOLVED_NAMES.get(itemId.toUpperCase(Locale.ROOT));
+	}
+
+	public static long nameRevision() {
+		return NAME_REVISION.get();
+	}
+
+	static String plainDisplayName(String formatted) {
+		return formatted == null ? "" : FORMATTING.matcher(formatted).replaceAll("").strip();
+	}
+
+	private static void registerDisplayName(String itemId, String formatted) {
+		String name = plainDisplayName(formatted);
+		if (!name.isBlank() && RESOLVED_NAMES.putIfAbsent(itemId.toUpperCase(Locale.ROOT), name) == null) {
+			NAME_REVISION.incrementAndGet();
+		}
 	}
 
 	public static boolean hasRenderableModel(ItemStack stack) {
@@ -169,6 +192,11 @@ public final class NeuItemResolver {
 					internalName.toUpperCase(Locale.ROOT)
 				);
 				if (object.has("rarity")) registerShardColor(bazaarName, internalName, object.get("rarity").getAsString());
+				if (object.has("displayName")) {
+					String name = object.get("displayName").getAsString() + " Shard";
+					registerDisplayName(bazaarName, name);
+					registerDisplayName(internalName, name);
+				}
 			}
 		} catch (Exception e) {
 			DungeonRunTracker.LOGGER.warn("[NEU] Failed to load attribute shard index: {}", e.getMessage());
@@ -240,6 +268,7 @@ public final class NeuItemResolver {
 
 			int color = extractColor(displayname);
 			RESOLVED_COLORS.put(itemId, color);
+			registerDisplayName(itemId, displayname);
 
 			ItemStack stack = buildStack(neuItemId, damage, nbttag);
 			if (stack.is(Items.PAPER) && hasHypixelOnlyModel(nbttag)) {
