@@ -16,8 +16,8 @@ import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.util.Util;
 
-/** One session coordinator, initialized only by the existing updater election winner. */
-public final class SharedUpdaterV2 {
+/** One session coordinator with the lifetime-lock installation protocol. */
+public final class SharedUpdaterV3 {
     private record Offer(UpdateManifest.Artifact artifact, String current, Path old, String restriction) {}
     private static final List<Offer> offers=new ArrayList<>();
     private static final Set<String> selected=new HashSet<>();
@@ -81,7 +81,7 @@ public final class SharedUpdaterV2 {
                     for(var offer:found) selected.add(offer.artifact().id());
                 });
             } catch(Exception failure) {
-                System.getLogger("Vyriv updater").log(System.Logger.Level.WARNING,"Signed update check unavailable: "+failure.getMessage());
+                System.getLogger("Vyriv updater").log(System.Logger.Level.WARNING,"Signed update check unavailable",failure);
             }
         });
     }
@@ -200,18 +200,21 @@ public final class SharedUpdaterV2 {
         status="Preparing downloads";
         worker.execute(()->{
             try {
+                status="Verifying signed update manifest";
                 UpdateManifest.verify(envelope,UpdateManifest.trustedKey(),System.currentTimeMillis());
+                status="Creating installation staging directory";
                 Files.createDirectories(root);
                 Path stage=Files.createTempDirectory(root,"install-");
                 List<InstallWorker.Selection> items=new ArrayList<>();
                 for(var job:jobs) {
                     var a=job.artifact();
                     failureMod=label(a.id());
-                    status="Downloading "+label(a.id());
-                    progress(a.id(),0,a.size(),"Downloading");
+                    status="Checking installed "+label(a.id())+" JAR";
                     Path old=InstallWorker.safeOrigin(FabricLoader.getInstance().getGameDir().toRealPath(),job.old().getFileName().toString());
                     String oldHash=UpdateManifest.sha(old);
                     Path downloaded=stage.resolve(a.filename());
+                    status="Downloading "+label(a.id());
+                    progress(a.id(),0,a.size(),"Downloading");
                     UpdateManifest.download(a, downloaded,bytes->progress(a.id(),bytes,a.size(),"Downloading"));
                     status="Verifying "+label(a.id());
                     progress(a.id(),a.size(),a.size(),"Verifying");
@@ -221,25 +224,33 @@ public final class SharedUpdaterV2 {
                     status="Staged "+label(a.id());
                     progress(a.id(),a.size(),a.size(),"Verified and staged");
                 }
+                status="Extracting installation helper";
+                failureMod="Installation helper";
                 Path helper=stage.resolve("worker.jar");
                 try(var input=UpdateManifest.class.getResourceAsStream("worker.jar")){
                     if(input==null)throw new IllegalStateException("Missing installation helper");
                     Files.copy(input,helper);
                 }
+                status="Acquiring Minecraft lifetime lock";
+                InstallWorker.holdLifetimeLock(stage.resolve("minecraft.lock"),false);
                 var process=ProcessHandle.current();
-                InstallWorker.save(stage.resolve("plan.json"),new InstallWorker.Plan(process.pid(),process.info().startInstant().orElseThrow().toString(),
+                status="Writing installation plan";
+                InstallWorker.save(stage.resolve("plan.json"),new InstallWorker.Plan(process.pid(),process.info().startInstant().map(java.time.Instant::toString).orElse(null),
                     System.currentTimeMillis(),FabricLoader.getInstance().getGameDir().toRealPath().toString(),envelope,items));
                 Path java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java");
+                status="Launching installation helper";
                 Process child=new ProcessBuilder(java.toString(),"-jar",helper.toString(),stage.toString(),UpdateManifest.sha(stage.resolve("plan.json"))).directory(stage.toFile())
                     .redirectErrorStream(true).redirectOutput(stage.resolve("helper.log").toFile()).start();
-                status="Preparing installation helper";
+                status="Waiting for installation helper acknowledgement";
                 failureMod="Installation helper";
                 long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
                 while(!Files.exists(stage.resolve("ready.json")) && child.isAlive() && System.nanoTime()<deadline) Thread.sleep(100);
-                if(!Files.exists(stage.resolve("ready.json"))||!child.isAlive()) { child.destroy(); throw new IllegalStateException("Installation helper could not start"); }
+                if(!Files.exists(stage.resolve("ready.json"))||!child.isAlive()) { child.destroyForcibly(); throw new IllegalStateException("Installation helper did not acknowledge; see "+stage.resolve("helper.log")); }
+                status="Accepting installation helper";
+                InstallWorker.save(stage.resolve("accepted.json"),Map.of("accepted",true));
                 ready=true; status="";
             } catch(Exception error){
-                System.getLogger("Vyriv updater").log(System.Logger.Level.WARNING,"Update staging failed",error);
+                System.getLogger("Vyriv updater").log(System.Logger.Level.WARNING,"Update staging failed during "+status,error);
                 failure=explain(error);
             }
             finally{busy=false;}
@@ -471,11 +482,11 @@ public final class SharedUpdaterV2 {
         int y=l.y()+l.panelHeight()-FOOTER+8;
         int half=(right-left-GAP)/2;
         boolean canUpdate=offers.stream().anyMatch(o->o.old()!=null&&selected.contains(o.artifact().id()));
-        button(g,f,"Update selected ("+selected.size()+")",left,y,half,canUpdate,true,SharedUpdaterV2::start);
-        button(g,f,"Open download pages",left+half+GAP,y,right-left-half-GAP,true,false,SharedUpdaterV2::pages);
-        link(g,f,"Remind me next launch",left,y+25,true,SharedUpdaterV2::dismiss);
+        button(g,f,"Update selected ("+selected.size()+")",left,y,half,canUpdate,true,SharedUpdaterV3::start);
+        button(g,f,"Open download pages",left+half+GAP,y,right-left-half-GAP,true,false,SharedUpdaterV3::pages);
+        link(g,f,"Remind me next launch",left,y+25,true,SharedUpdaterV3::dismiss);
         String skip=selected.size()>1?"Skip versions":"Skip version";
-        link(g,f,skip,right-f.width(skip),y+25,!selected.isEmpty(),SharedUpdaterV2::skip);
+        link(g,f,skip,right-f.width(skip),y+25,!selected.isEmpty(),SharedUpdaterV3::skip);
     }
 
     private static void drawProgress(GuiGraphicsExtractor g,Font f,List<Transfer> rows) {
@@ -503,7 +514,7 @@ public final class SharedUpdaterV2 {
         centered(g,f,"Your updates will be installed when Minecraft closes.",(left+right)/2,y+5,TEXT);
         int half=(right-left-GAP)/2;
         button(g,f,"Close game now",left,y+26,half,true,true,()->Minecraft.getInstance().stop());
-        button(g,f,"Restart later",left+half+GAP,y+26,right-left-half-GAP,true,false,SharedUpdaterV2::dismiss);
+        button(g,f,"Restart later",left+half+GAP,y+26,right-left-half-GAP,true,false,SharedUpdaterV3::dismiss);
         centered(g,f,"Launch Minecraft normally after closing.",(left+right)/2,y+56,MUTED);
     }
 
@@ -515,8 +526,8 @@ public final class SharedUpdaterV2 {
         int left=l.x()+PAD,inner=width-2*PAD,half=(inner-GAP)/2;
         drawNotes(g,f,"failure",block,left,l.contentTop()+5,width-24,l.contentHeight()-10);
         int y=l.y()+l.panelHeight()-FOOTER+8;
-        button(g,f,"Try again",left,y,half,true,true,SharedUpdaterV2::start);
-        button(g,f,"Open download pages",left+half+GAP,y,inner-half-GAP,true,false,SharedUpdaterV2::pages);
-        link(g,f,"Remind me next launch",left,y+25,true,SharedUpdaterV2::dismiss);
+        button(g,f,"Try again",left,y,half,true,true,SharedUpdaterV3::start);
+        button(g,f,"Open download pages",left+half+GAP,y,inner-half-GAP,true,false,SharedUpdaterV3::pages);
+        link(g,f,"Remind me next launch",left,y+25,true,SharedUpdaterV3::dismiss);
     }
 }

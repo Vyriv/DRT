@@ -1,6 +1,6 @@
 plugins { `java-library` }
 group = "dev.vy.updater"
-version = "1.1.0"
+version = "1.1.1"
 repositories { mavenCentral() }
 dependencies {
     implementation("com.google.code.gson:gson:2.11.0")

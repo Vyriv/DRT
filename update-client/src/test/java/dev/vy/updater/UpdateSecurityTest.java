@@ -47,6 +47,14 @@ class UpdateSecurityTest {
             assertFalse(UpdateManifest.reserve(props,old));
         }
     }
+    @Test void fixedReservationSupersedesOldUpdater() {
+        Properties properties=new Properties();
+        assertTrue(UpdateManifest.reserve(properties,"betterpv"));
+        assertTrue(UpdateManifest.reserveFixed(properties,"drt"));
+        assertFalse(UpdateManifest.claimReserved(properties,"betterpv"));
+        assertTrue(UpdateManifest.claimReserved(properties,"drt"));
+        assertFalse(UpdateManifest.reserveFixed(properties,"betterpv"));
+    }
     @Test void comparesReleaseAndPrereleaseVersions() {
         assertTrue(UpdateManifest.compareVersions("1.3.1-beta.2+26.3","1.3.1-beta.10")<0);
         assertTrue(UpdateManifest.compareVersions("1.3.1-rc.1","1.3.1")<0);
@@ -89,36 +97,113 @@ class UpdateSecurityTest {
         try(var files=Files.list(mods)){assertEquals(2,files.count());}
     }
     public static class WaitProcess {
-        public static void main(String[] args) throws Exception { Thread.sleep(30000); }
+        public static void main(String[] args) throws Exception {
+            InstallWorker.holdLifetimeLock(Path.of(args[0]),false);
+            InstallWorker.holdLifetimeLock(Path.of(args[1]),true);
+            Files.writeString(Path.of(args[2]),"locked");
+            System.in.read();
+        }
+    }
+    public static class CompetingWorker {
+        public static void main(String[] args) throws Exception {
+            var publicKey=KeyFactory.getInstance("Ed25519").generatePublic(new java.security.spec.X509EncodedKeySpec(Base64.getDecoder().decode(args[1])));
+            InstallWorker.run(Path.of(args[0]),publicKey);
+        }
     }
     @Test void workerAcknowledgesAndWaitsForExactProcessExit() throws Exception {
+        workerWaits(false,false,true,List.of("betterpv"),false);
+    }
+    @Test void workerWaitsWithUnavailableStartTimeAndAbruptExit() throws Exception {
+        workerWaits(true,true,true,List.of("betterpv","drt"),false);
+    }
+    @Test void workerRejectsMismatchedKnownStartTime() throws Exception {
+        var plan=new InstallWorker.Plan(123,"2026-01-01T00:00:00Z",0,"",null,List.of());
+        assertThrows(java.io.IOException.class,()->InstallWorker.verifyProcessIdentity(plan,Optional.of(java.time.Instant.EPOCH)));
+        InstallWorker.verifyProcessIdentity(plan,Optional.empty());
+    }
+    @Test void unacceptedWorkerLeavesJarAndUserDataUntouched() throws Exception {
+        workerWaits(true,true,false,List.of("betterpv"),false);
+    }
+    @Test void drtOnlyFallbackInstallsAfterExit() throws Exception {
+        workerWaits(true,false,true,List.of("drt"),false);
+    }
+    @Test void anotherMinecraftSessionPreventsInstallation() throws Exception {
+        workerWaits(true,true,true,List.of("betterpv","drt"),true);
+    }
+    private void workerWaits(boolean missing,boolean abrupt,boolean accepted,List<String> ids,boolean anotherSession) throws Exception {
         Path game=Files.createDirectory(temp.resolve("game with spaces")).toRealPath();
         Path mods=Files.createDirectory(game.resolve("mods"));
         Path stage=Files.createDirectories(game.resolve("config/vyriv-updater/install-test"));
-        Path old=mods.resolve("original.jar");jar(old,"betterpv","1.3.1+26.3");
-        Path newJar=stage.resolve("BetterPV-1.4.0+26.3.jar");jar(newJar,"betterpv","1.4.0+26.3");
-        var a=artifact(newJar);String original=UpdateManifest.sha(old);
+        Path data=game.resolve("userdata.txt");Files.writeString(data,"keep");
+        List<InstallWorker.Selection> items=new ArrayList<>();
+        List<UpdateManifest.Artifact> artifacts=new ArrayList<>();
+        for(String id:ids) {
+            Path old=mods.resolve(id+".jar");jar(old,id,"1.3.1+26.3");
+            Path newJar=stage.resolve(id.equals("betterpv")?"BetterPV-1.4.0+26.3.jar":"DungeonRunTracker-1.4.0+26.3.jar");
+            jar(newJar,id,"1.4.0+26.3");
+            var a=id.equals("betterpv")?artifact(newJar):new UpdateManifest.Artifact("drt","1.4.0","26.3","fabric","ZqBAVrEN","124",
+                newJar.getFileName().toString(),"https://github.com/Vyriv/DRT/releases/download/1.4.0/DungeonRunTracker-1.4.0%2B26.3.jar",
+                Files.size(newJar),UpdateManifest.sha(newJar),"",">=0.19.3",">=25","~26.3");
+            artifacts.add(a);
+            items.add(new InstallWorker.Selection(id,old.getFileName().toString(),UpdateManifest.sha(old),a));
+        }
         var key=KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         long now=System.currentTimeMillis();
-        byte[] payload=UpdateManifest.JSON.toJson(new UpdateManifest.Payload(1,now,now+60000,List.of(a))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] payload=UpdateManifest.JSON.toJson(new UpdateManifest.Payload(1,now,now+60000,artifacts)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var signer=Signature.getInstance("Ed25519");signer.initSign(key.getPrivate());signer.update(payload);
         var envelope=new UpdateManifest.Envelope(Base64.getEncoder().encodeToString(payload),Base64.getEncoder().encodeToString(signer.sign()));
         Path javaBinary=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java");
-        String cp=Path.of(WaitProcess.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
-        Process parent=new ProcessBuilder(javaBinary.toString(),"-cp",cp,WaitProcess.class.getName()).start();
+        String cp=String.join(java.io.File.pathSeparator,
+            Path.of(WaitProcess.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString(),
+            Path.of(InstallWorker.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString(),
+            Path.of(com.google.gson.Gson.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
+        Process parent=new ProcessBuilder(javaBinary.toString(),"-cp",cp,WaitProcess.class.getName(),stage.resolve("minecraft.lock").toString(),game.resolve("config/vyriv-updater/game.lock").toString(),stage.resolve("locked").toString()).start();
+        Process other=null;
         try {
-            var plan=new InstallWorker.Plan(parent.pid(),parent.toHandle().info().startInstant().orElseThrow().toString(),now,game.toString(),envelope,
-                List.of(new InstallWorker.Selection("betterpv","original.jar",original,a)));
+            if(anotherSession) {
+                other=new ProcessBuilder(javaBinary.toString(),"-cp",cp,WaitProcess.class.getName(),
+                    stage.resolve("other.lock").toString(),game.resolve("config/vyriv-updater/game.lock").toString(),stage.resolve("other-locked").toString()).start();
+                long otherDeadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while(!Files.exists(stage.resolve("other-locked")) && System.nanoTime()<otherDeadline) Thread.sleep(20);
+                assertTrue(Files.exists(stage.resolve("other-locked")));
+            }
+            long lockDeadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while(!Files.exists(stage.resolve("locked")) && System.nanoTime()<lockDeadline) Thread.sleep(20);
+            assertTrue(Files.exists(stage.resolve("locked")));
+            var plan=new InstallWorker.Plan(parent.pid(),missing?null:parent.toHandle().info().startInstant().map(java.time.Instant::toString).orElse(null),now,game.toString(),envelope,
+                items);
             InstallWorker.save(stage.resolve("plan.json"),plan);
-            var task=java.util.concurrent.CompletableFuture.runAsync(()->{try{InstallWorker.run(stage,key.getPublic());}catch(Exception e){throw new java.util.concurrent.CompletionException(e);}});
+            var task=java.util.concurrent.CompletableFuture.runAsync(()->{try{if(missing) InstallWorker.run(stage,key.getPublic(),pid->Optional.empty()); else InstallWorker.run(stage,key.getPublic());}catch(Exception e){throw new java.util.concurrent.CompletionException(e);}});
             long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
             while(!Files.exists(stage.resolve("ready.json"))&&System.nanoTime()<deadline)Thread.sleep(20);
             assertTrue(Files.exists(stage.resolve("ready.json")));
-            assertEquals(original,UpdateManifest.sha(old));
-            parent.destroy();parent.waitFor(5,java.util.concurrent.TimeUnit.SECONDS);
-            task.get(10,java.util.concurrent.TimeUnit.SECONDS);
-            assertEquals(a.sha256(),UpdateManifest.sha(old));
-        } finally { parent.destroyForcibly(); }
+            for(var item:items) assertEquals(item.oldHash(),UpdateManifest.sha(mods.resolve(item.oldName())));
+            // A competing helper is a separate OS process, just as in the real installer.
+            Process competitor=new ProcessBuilder(javaBinary.toString(),"-cp",cp,CompetingWorker.class.getName(),
+                stage.toString(),Base64.getEncoder().encodeToString(key.getPublic().getEncoded())).redirectErrorStream(true).start();
+            try {
+                assertTrue(competitor.waitFor(10,java.util.concurrent.TimeUnit.SECONDS));
+                assertNotEquals(0,competitor.exitValue());
+                assertTrue(new String(competitor.getInputStream().readAllBytes()).contains("Another installation is pending"));
+            } finally { competitor.destroyForcibly(); }
+            if(accepted) InstallWorker.save(stage.resolve("accepted.json"),Map.of("accepted",true));
+            if(abrupt) parent.destroyForcibly(); else parent.getOutputStream().close();
+            assertTrue(parent.waitFor(5,java.util.concurrent.TimeUnit.SECONDS));
+            if(accepted && !anotherSession) {
+                task.get(10,java.util.concurrent.TimeUnit.SECONDS);
+                for(var item:items) {
+                    assertEquals(item.artifact().sha256(),UpdateManifest.sha(mods.resolve(item.oldName())));
+                    assertEquals(item.oldHash(),UpdateManifest.sha(stage.resolve(item.id()+".backup")));
+                }
+            } else {
+                assertThrows(java.util.concurrent.ExecutionException.class,()->task.get(10,java.util.concurrent.TimeUnit.SECONDS));
+                for(var item:items) assertEquals(item.oldHash(),UpdateManifest.sha(mods.resolve(item.oldName())));
+                // A stale stage cannot be reactivated after its original JVM is gone.
+                assertThrows(Exception.class,()->InstallWorker.run(stage,key.getPublic(),pid->Optional.empty()));
+                for(var item:items) assertEquals(item.oldHash(),UpdateManifest.sha(mods.resolve(item.oldName())));
+            }
+            assertEquals("keep",Files.readString(data));
+        } finally { parent.destroyForcibly(); if(other!=null) other.destroyForcibly(); }
     }
 
     @Test void lockedWindowsJarIsPreservedAfterBoundedRetries() throws Exception {

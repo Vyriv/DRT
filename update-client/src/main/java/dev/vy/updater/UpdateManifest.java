@@ -38,6 +38,18 @@ public final class UpdateManifest {
         }
     }
 
+    /** Prefer a fixed updater over a previously distributed reservation. */
+    public static boolean reserveFixed(Properties properties, String modId) {
+        if(!Set.of("betterpv","drt").contains(modId)) return false;
+        synchronized(properties) {
+            if(properties.containsKey("vyriv.updater.fixed") || properties.containsKey("vyriv.updater.initialized")) return false;
+            properties.setProperty("vyriv.updater.fixed",modId);
+            properties.setProperty("vyaddons.updateChecker.v2",modId);
+            properties.setProperty("vyriv.updater.reserved",modId);
+            return true;
+        }
+    }
+
     public static boolean claimReserved(Properties properties, String modId) {
         synchronized(properties) {
             if(modId.equals(properties.getProperty("vyriv.updater.reserved")) &&
@@ -173,7 +185,7 @@ public final class UpdateManifest {
                 };
             });
             if (reply.statusCode()>=300 && reply.statusCode()<400) {
-                uri=uri.resolve(reply.headers().firstValue("location").orElseThrow());
+                uri=uri.resolve(reply.headers().firstValue("location").orElseThrow(()->new IOException("Release download redirect missing Location header")));
                 if (!"https".equals(uri.getScheme()) || uri.getUserInfo()!=null || uri.getPort()!=-1 ||
                     !Set.of("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com").contains(uri.getHost()))
                     throw new IOException("Untrusted download redirect");

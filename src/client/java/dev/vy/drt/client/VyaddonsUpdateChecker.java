@@ -59,7 +59,7 @@ public final class VyaddonsUpdateChecker {
 	public static void initialize() {
 		boolean ownsCheck = dev.vy.updater.UpdateManifest.claimReserved(System.getProperties(), SELF);
 		CompletableFuture<JsonObject> metadata = ownsCheck ? fetchMetadata(dev.vy.updater.UpdateManifest.startupPath(), null).thenApply(VyaddonsUpdateChecker::parseMetadata) : null;
-		if (ownsCheck) dev.vy.updater.SharedUpdaterV2.initialize(metadata);
+		if (ownsCheck) dev.vy.updater.SharedUpdaterV3.initialize(metadata);
 		SharedAnnouncements.initialize(SELF, metadata, VyaddonsUpdateChecker::publicAnnouncements, VyaddonsUpdateChecker::privateAnnouncements);
 		if (!ownsCheck) return;
 		List<Result> installed = new ArrayList<>();
@@ -100,7 +100,7 @@ public final class VyaddonsUpdateChecker {
 		if (hypixelJoinedAt == 0) hypixelJoinedAt = now;
 		if (shown || pending == null || !pending.isDone() || now - hypixelJoinedAt < NOTICE_DELAY_NANOS) return;
 		shown = true;
-		if (dev.vy.updater.SharedUpdaterV2.hasSignedUpdates()) return;
+		if (dev.vy.updater.SharedUpdaterV3.hasSignedUpdates()) return;
 		for (Component line : buildLines(pending.join())) {
 			//? if >= 26.1 {
 			client.player.sendSystemMessage(line);

@@ -45,7 +45,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import dev.vy.drt.mixin.UpdaterTooltipAccessor;
 import dev.vy.updater.UpdaterInput;
-import dev.vy.updater.SharedUpdaterV2;
+import dev.vy.updater.SharedUpdaterV3;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -274,7 +274,7 @@ public class DrtScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
-		boolean modal = SharedUpdaterV2.active();
+		boolean modal = SharedUpdaterV3.active();
 		if (modal) {
 			setDragging(false);
 			scrollbarDrag = ScrollbarDrag.NONE;
@@ -345,13 +345,13 @@ public class DrtScreen extends Screen {
 			deferred.drt$setUpdaterTooltip(null);
 			deferred.drt$setUpdaterHover(null);
 		}
-		SharedUpdaterV2.drawPopup(this, g, this.font, this.width, this.height, mouseX, mouseY);
+		SharedUpdaterV3.drawPopup(this, g, this.font, this.width, this.height, mouseX, mouseY);
 	}
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean isRepeat) {
-		updaterInput.pressButton(event.button(), SharedUpdaterV2.active());
-		if (SharedUpdaterV2.click(this, event.x(), event.y(), event.button() == 0)) return true;
+		updaterInput.pressButton(event.button(), SharedUpdaterV3.active());
+		if (SharedUpdaterV3.click(this, event.x(), event.y(), event.button() == 0)) return true;
 		if (themePreview) return true;
 		float scale = openingScale();
 		int mouseX = logicalMouseX(event.x(), scale);
@@ -409,18 +409,18 @@ public class DrtScreen extends Screen {
 
 	@Override
 	public void mouseMoved(double x, double y) {
-		if (!SharedUpdaterV2.active()) super.mouseMoved(x, y);
+		if (!SharedUpdaterV3.active()) super.mouseMoved(x, y);
 	}
 
 	@Override
 	public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-		if (updaterInput.drag(event.button(), SharedUpdaterV2.active())) return true;
+		if (updaterInput.drag(event.button(), SharedUpdaterV3.active())) return true;
 		return super.mouseDragged(event, dx, dy);
 	}
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
-		if (event != null && updaterInput.releaseButton(event.button(), SharedUpdaterV2.active())) return true;
+		if (event != null && updaterInput.releaseButton(event.button(), SharedUpdaterV3.active())) return true;
 		if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT && scrollbarDrag != ScrollbarDrag.NONE) {
 			scrollbarDrag = ScrollbarDrag.NONE;
 			return true;
@@ -430,7 +430,7 @@ public class DrtScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-		if (SharedUpdaterV2.scroll(mouseX, mouseY, scrollY)) return true;
+		if (SharedUpdaterV3.scroll(mouseX, mouseY, scrollY)) return true;
 		if (settingsDropdownOpen()) {
 			float scale = openingScale();
 			int logicalX = logicalMouseX(mouseX, scale);
@@ -492,14 +492,14 @@ public class DrtScreen extends Screen {
 
 	@Override
 	public boolean keyReleased(KeyEvent event) {
-		if (updaterInput.releaseKey(event.key(), SharedUpdaterV2.active())) return true;
+		if (updaterInput.releaseKey(event.key(), SharedUpdaterV3.active())) return true;
 		return super.keyReleased(event);
 	}
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
-		if (updaterInput.repeatedKey(event.key(), SharedUpdaterV2.active())) return true;
-		if (SharedUpdaterV2.key(event.key())) return true;
+		if (updaterInput.repeatedKey(event.key(), SharedUpdaterV3.active())) return true;
+		if (SharedUpdaterV3.key(event.key())) return true;
 		if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
 			if (activeTab == DrtNavTab.LOOT && lootContextMenu.open()) {
 				closeLootContextMenu();
@@ -567,7 +567,7 @@ public class DrtScreen extends Screen {
 
 	@Override
 	public boolean charTyped(CharacterEvent event) {
-		if (SharedUpdaterV2.active()) return true;
+		if (SharedUpdaterV3.active()) return true;
 		if (activeTab == DrtNavTab.RUNS && runsSearchFocused) {
 			String typed = event.codepointAsString();
 			if (typed != null && !typed.isEmpty() && !Character.isISOControl(typed.codePointAt(0)) && typed.codePointAt(0) != ' ') {
