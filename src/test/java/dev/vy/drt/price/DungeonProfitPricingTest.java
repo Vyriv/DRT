@@ -12,13 +12,33 @@ import dev.vy.drt.config.KuudraKeyShopCost;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
-import com.google.gson.JsonParser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class DungeonProfitPricingTest {
+	@Test
+	void legacyUltimateBooksResolveWithoutInventingMissingInstantLiquidity() throws Exception {
+		Field marketField = PriceCache.class.getDeclaredField("market"); marketField.setAccessible(true);
+		var previous = (dev.vy.pricing.MarketSnapshot) marketField.get(null);
+		var install = PriceCache.class.getDeclaredMethod("install", dev.vy.pricing.MarketSnapshot.class); install.setAccessible(true);
+		try {
+			var rows = Map.of("ENCHANTMENT_ULTIMATE_BANK_1", new dev.vy.pricing.MarketSnapshot.Bazaar(null, 0.8D, null, null, null, null, null, null),
+				"ENCHANTMENT_ULTIMATE_COMBO_1", new dev.vy.pricing.MarketSnapshot.Bazaar(0D, 0.2D, null, null, null, null, null, null));
+			install.invoke(null, new dev.vy.pricing.MarketSnapshot(1, rows, Map.of(), Map.of(), Map.of(), Map.of(),
+				Map.of("bazaar", new dev.vy.pricing.MarketSnapshot.Freshness(System.currentTimeMillis(), 420_000L))));
+			var bank = new DungeonLootEntry("Enchanted Book (Bank I)", "ENCHANTMENT_BANK_1", 1);
+			var combo = new DungeonLootEntry("Enchanted Book (Combo I)", "ENCHANTMENT_COMBO_1", 1);
+			var config = new DrtConfig(); config.bazaarPriceMode = "INSTANT";
+			assertFalse(DungeonProfitPricing.hasKnownUnitPrice(bank, config));
+			assertTrue(DungeonProfitPricing.hasKnownUnitPrice(combo, config));
+			assertEquals(0D, DungeonProfitPricing.resolveUnitPriceExact(combo, config));
+			config.bazaarPriceMode = "ORDER";
+			assertEquals(0.8D, DungeonProfitPricing.resolveUnitPriceExact(bank, config));
+			assertEquals("ENCHANTMENT_BANK_1", bank.itemId);
+		} finally { install.invoke(null, previous); }
+	}
+
 	@Test
 	void witherSpectreShardUsesProviderSpecterSpelling() throws Exception {
 		setStaticMap("itemIdToBazaarData", Map.of("SHARD_WITHER_SPECTER",
@@ -278,37 +298,24 @@ class DungeonProfitPricingTest {
 	}
 
 	@Test
-	void zeroBazaarSellQuoteIsKnownZeroAndDoesNotUseTheBuySide() throws Exception {
-		Map<String, Double> prices = new HashMap<>();
-		Map<String, String> sources = new HashMap<>();
-		Map<String, PriceCache.BazaarPriceData> bazaar = new HashMap<>();
-		PriceCache.loadBazaar(JsonParser.parseString("{\"ENCHANTMENT_INFINITE_QUIVER_6\":{\"ib\":22.6,\"is\":0,\"tb\":23.9,\"ts\":0}}").getAsJsonObject(), prices, sources, bazaar);
-		setStaticMap("itemIdToPrice", prices);
-		setStaticMap("itemIdToSource", sources);
-		setStaticMap("itemIdToBazaarData", bazaar);
+	void missingBidStaysUnknownEvenWhenAcquisitionPriceExists() throws Exception {
+		String id = "ENCHANTMENT_INFINITE_QUIVER_6";
+		setStaticMap("itemIdToBazaarData", Map.of(id, new PriceCache.BazaarPriceData(id, null, 22.6D, 22.6D, null)));
+		DungeonLootEntry entry = new DungeonLootEntry("Enchanted Book (Infinite Quiver VI)", id, 1);
 		DrtConfig config = new DrtConfig();
-		DungeonLootEntry entry = new DungeonLootEntry("Enchanted Book (Infinite Quiver VI)", "ENCHANTMENT_INFINITE_QUIVER_6", 1);
-
-		assertEquals(0.0D, DungeonProfitPricing.resolveUnitPriceExact(entry, config));
-		assertTrue(DungeonProfitPricing.hasKnownUnitPrice(entry, config));
-		assertEquals(0.0D, bazaar.get("ENCHANTMENT_INFINITE_QUIVER_6").instantSell());
-		assertEquals(22.6D, bazaar.get("ENCHANTMENT_INFINITE_QUIVER_6").instantBuy());
+		assertTrue(Double.isNaN(DungeonProfitPricing.resolveUnitPriceExact(entry, config)));
+		assertFalse(DungeonProfitPricing.hasKnownUnitPrice(entry, config));
+		config.bazaarPriceMode = "ORDER";
+		assertEquals(22.6D, DungeonProfitPricing.resolveUnitPriceExact(entry, config));
 	}
 
 	@Test
-	void allZeroVyrivEntryKeepsExplicitZeroSellWithoutInventingAPrice() throws Exception {
-		Map<String, Double> prices = new HashMap<>();
-		Map<String, String> sources = new HashMap<>();
-		Map<String, PriceCache.BazaarPriceData> bazaar = new HashMap<>();
-		PriceCache.loadBazaar(JsonParser.parseString("{\"ENCHANTMENT_INFINITE_QUIVER_4\":{\"ib\":0,\"is\":0,\"tb\":0,\"ts\":0}}").getAsJsonObject(), prices, sources, bazaar);
-		setStaticMap("itemIdToPrice", prices);
-		setStaticMap("itemIdToSource", sources);
-		setStaticMap("itemIdToBazaarData", bazaar);
-		DungeonLootEntry entry = new DungeonLootEntry("Enchanted Book (Infinite Quiver IV)", "ENCHANTMENT_INFINITE_QUIVER_4", 1);
-
-		assertEquals(0.0D, DungeonProfitPricing.resolveUnitPriceExact(entry, new DrtConfig()));
-		assertTrue(DungeonProfitPricing.hasKnownUnitPrice(entry, new DrtConfig()));
-		assertEquals(0.0D, prices.get("ENCHANTMENT_INFINITE_QUIVER_4"));
+	void noLiquidityDoesNotInventAZeroPrice() throws Exception {
+		String id = "ENCHANTMENT_INFINITE_QUIVER_4";
+		setStaticMap("itemIdToBazaarData", Map.of(id, new PriceCache.BazaarPriceData(id, null, null, null, null)));
+		DungeonLootEntry entry = new DungeonLootEntry("Enchanted Book (Infinite Quiver IV)", id, 1);
+		assertTrue(Double.isNaN(DungeonProfitPricing.resolveUnitPriceExact(entry, new DrtConfig())));
+		assertFalse(DungeonProfitPricing.hasKnownUnitPrice(entry, new DrtConfig()));
 	}
 
 	@Test

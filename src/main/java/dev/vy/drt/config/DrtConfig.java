@@ -40,8 +40,10 @@ public final class DrtConfig implements Cloneable {
 	 * otherwise a {@link DungeonFloor} name (F1-K5).
 	 */
 	public String selectedFloor = null;
-	public int witherEssenceValuePer = 2600;
-	public int undeadEssenceValuePer = 722;
+	/** -1 uses the live market; nonnegative values are explicit user overrides. */
+	public int witherEssenceValuePer = -1;
+	public int undeadEssenceValuePer = -1;
+	public boolean pricingV2EssenceSettings = true;
 	public boolean onboardingComplete = false;
 	public String kuudraFaction = "MAGE";
 	/** Last Mage/Barbarian reputation read from tab (Crimson Isle). Used for emissary key coin discounts. */

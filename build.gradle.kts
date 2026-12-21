@@ -29,6 +29,10 @@ loom {
 }
 
 dependencies {
+	implementation(project(":pricing-client"))
+	include(project(":pricing-client"))
+	implementation(project(":update-client"))
+	include(project(":update-client"))
 	minecraft("com.mojang:minecraft:${project.property("minecraft_version")}")
 	implementation("net.fabricmc:fabric-loader:${project.property("loader_version")}")
 	implementation("net.fabricmc.fabric-api:fabric-api:${project.property("fabric_api_version")}")

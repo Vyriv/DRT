@@ -138,7 +138,7 @@ public final class DebugHistory {
 		require(c.selectedFloor == null || c.selectedFloor.matches("AUTO|UNKNOWN|[FM][1-7]|K[1-5]"));
 		require(c.kuudraPetLevel >= 1 && c.kuudraPetLevel <= 100 && c.coolForgedLevel >= 1 && c.coolForgedLevel <= 5);
 		require(c.crimsonEssenceBonusPercent >= 0 && c.crimsonEssenceBonusPercent <= 100);
-		require(c.witherEssenceValuePer >= 0 && c.undeadEssenceValuePer >= 0);
+		require(c.witherEssenceValuePer >= -1 && c.undeadEssenceValuePer >= -1);
 		require(Set.of("DEFAULT", "GLOBAL", "DHUB").contains(c.hudVisibilityMode));
 		require(Set.of("MAGE", "BARBARIAN").contains(c.kuudraFaction));
 		require(Set.of("COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY").contains(c.kuudraPetRarity));

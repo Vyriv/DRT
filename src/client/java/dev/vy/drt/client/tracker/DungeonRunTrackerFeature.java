@@ -7753,6 +7753,25 @@ public final class DungeonRunTrackerFeature {
 			if (fromLore > quantity) quantity = fromLore;
 		}
 		String itemId = resolveItemId(parsed.name());
+		if (itemId.equals("SPIRIT_PET")) {
+			CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+			CompoundTag extra = data.getCompound("ExtraAttributes").orElse(data);
+			try {
+				String info = extra.getString("petInfo").orElse("");
+				if (!info.isEmpty()) {
+					String tier = com.google.gson.JsonParser.parseString(info).getAsJsonObject().get("tier").getAsString();
+					if (tier.equals("EPIC") || tier.equals("LEGENDARY")) itemId = "PET-SPIRIT-" + tier;
+				}
+			} catch (RuntimeException ignored) { }
+			if (itemId.equals("SPIRIT_PET")) {
+				ItemLore lore = stack.get(DataComponents.LORE);
+				if (lore != null) for (Component line : lore.lines()) {
+					String text = line.getString().toUpperCase(Locale.ROOT);
+					if (text.contains("LEGENDARY")) itemId = "PET-SPIRIT-LEGENDARY";
+					else if (text.contains("EPIC")) itemId = "PET-SPIRIT-EPIC";
+				}
+			}
+		}
 		if (itemId.isEmpty() && isMasterStarLootName(parsed.name())) {
 			String resolved = resolveMasterStarItemId(
 				stripTrailingLootQuantity(sanitizeLootName(parsed.name())).toUpperCase(Locale.ROOT)

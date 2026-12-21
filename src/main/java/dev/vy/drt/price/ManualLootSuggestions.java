@@ -424,7 +424,7 @@ public final class ManualLootSuggestions {
 				"MOLTENFISH", "ANANKE"
 		};
 		for (String shard : attributeShards) {
-			aliases.put(shard + " SHARD", "ATTRIBUTE_SHARD_" + shard.replace(' ', '_'));
+			aliases.put(shard + " SHARD", dev.vy.pricing.ShardMappings.bazaarId("ATTRIBUTE_SHARD_" + shard.replace(' ', '_')));
 		}
 		aliases.put("AURORA STAFF", "AURORA_STAFF");
 		aliases.put("HOLLOW WAND", "HOLLOW_WAND");

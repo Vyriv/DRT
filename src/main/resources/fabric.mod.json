@@ -9,7 +9,9 @@
 	],
 	"license": "MIT",
 	"environment": "client",
+	"custom": { "vyriv:shared_announcements": true },
 	"entrypoints": {
+		"preLaunch": ["dev.vy.drt.client.DrtUpdaterPreLaunch"],
 		"main": [
 			"dev.vy.drt.DungeonRunTracker"
 		],

@@ -78,10 +78,10 @@ public final class DungeonProfitPricing {
 			return 0.0D;
 		}
 		if (rawUpper.contains("WITHER ESSENCE") || itemIdUpper.equals("ESSENCE_WITHER")) {
-			return Math.max(0, config.witherEssenceValuePer);
+			return config != null && config.witherEssenceValuePer >= 0 ? config.witherEssenceValuePer : resolveSellValueExact("ESSENCE_WITHER", config);
 		}
 		if (rawUpper.contains("UNDEAD ESSENCE") || itemIdUpper.equals("ESSENCE_UNDEAD")) {
-			return Math.max(0, config.undeadEssenceValuePer);
+			return config != null && config.undeadEssenceValuePer >= 0 ? config.undeadEssenceValuePer : resolveSellValueExact("ESSENCE_UNDEAD", config);
 		}
 		// Crimson has no config default (bazaar-priced). Resolve by name/id so blank or
 		// alternate ids (CRIMSON_ESSENCE) still get ESSENCE_CRIMSON bazaar value.
@@ -94,20 +94,20 @@ public final class DungeonProfitPricing {
 			itemIdUpper = inferPriceItemIdFromRawName(rawUpper);
 		}
 		if (!itemIdUpper.isBlank()) {
-			String resolvedItemId = normalizePriceItemId(itemIdUpper);
-			Long forcedSalvageValue = resolveForcedKuudraSalvageValue(resolvedItemId, rawUpper, config);
-			if (forcedSalvageValue != null) return forcedSalvageValue.doubleValue();
+			String resolvedItemId = normalizeLootPriceId(itemIdUpper, rawUpper);
+			Double forcedSalvageValue = resolveForcedKuudraSalvageValue(resolvedItemId, rawUpper, config);
+			if (forcedSalvageValue != null) return forcedSalvageValue;
 
-			PriceCache.AuctionPriceData auctionData = PriceCache.getAuctionHouse(resolvedItemId);
-			if (auctionData != null) {
-				Double selected = firstPresent(auctionData.p3d(), auctionData.lbin(), auctionData.p7d());
-				if (selected != null) return selected;
-			}
 			PriceCache.BazaarPriceData bazaarData = PriceCache.getBazaar(resolvedItemId);
 			if (bazaarData != null) {
 				Double selected = selectedBazaarPrice(bazaarData, config);
+				return selected == null ? Double.NaN : selected;
+			}
+			if (PriceCache.hasBazaarProduct(resolvedItemId)) return Double.NaN;
+			PriceCache.AuctionPriceData auctionData = PriceCache.getAuctionHouse(resolvedItemId);
+			if (auctionData != null) {
+				Double selected = firstPresent(auctionData.saleMedian(), auctionData.lbin(), auctionData.robustAsk());
 				if (selected != null) return selected;
-				return Double.NaN;
 			}
 			PriceCache.PriceLookup lookup = PriceCache.get(resolvedItemId);
 			if (lookup != null) return lookup.price();
@@ -117,24 +117,7 @@ public final class DungeonProfitPricing {
 
 	/** Returns whether zero means a real configured exclusion/value rather than an unavailable market price. */
 	public static boolean hasKnownUnitPrice(DungeonLootEntry entry, DrtConfig config) {
-		if (entry == null) return false;
-		String rawUpper = entry.rawName == null ? "" : entry.rawName.trim().toUpperCase(Locale.ROOT);
-		String itemIdUpper = entry.itemId == null ? "" : entry.itemId.trim().toUpperCase(Locale.ROOT);
-		if (config != null && !config.essenceCountsTowardProfit && isEssenceItem(rawUpper, itemIdUpper)) return true;
-		if (rawUpper.contains("WITHER ESSENCE") || itemIdUpper.equals("ESSENCE_WITHER")) return config != null;
-		if (rawUpper.contains("UNDEAD ESSENCE") || itemIdUpper.equals("ESSENCE_UNDEAD")) return config != null;
-		if (isCrimsonEssenceEntry(entry) && Double.isFinite(resolveSellValueExact(ITEM_CRIMSON_ESSENCE, config))) return true;
-
-		if (itemIdUpper.isBlank()) itemIdUpper = inferPriceItemIdFromRawName(rawUpper);
-		if (itemIdUpper.isBlank()) return false;
-		String resolvedItemId = normalizePriceItemId(itemIdUpper);
-		if (resolveForcedKuudraSalvageValue(resolvedItemId, rawUpper, config) != null) return true;
-		PriceCache.AuctionPriceData auctionData = PriceCache.getAuctionHouse(resolvedItemId);
-		if (auctionData != null && (present(auctionData.p3d()) || present(auctionData.lbin()) || present(auctionData.p7d()))) return true;
-		PriceCache.BazaarPriceData bazaarData = PriceCache.getBazaar(resolvedItemId);
-		if (bazaarData != null) return selectedBazaarPrice(bazaarData, config) != null;
-		PriceCache.PriceLookup lookup = PriceCache.get(resolvedItemId);
-		return lookup != null && Double.isFinite(lookup.price()) && lookup.price() >= 0.0D;
+		return Double.isFinite(resolveUnitPriceExact(entry, config));
 	}
 
 	public static boolean hasUnknownUnitPrice(List<DungeonLootEntry> entries, DrtConfig config) {
@@ -279,8 +262,9 @@ public final class DungeonProfitPricing {
 		PriceCache.BazaarPriceData bazaarData = PriceCache.getBazaar(resolvedItemId);
 		if (bazaarData != null) {
 			Double selected = selectedBazaarCostPrice(bazaarData, config);
-			if (selected != null && selected > 0.0D) return roundPositive(selected);
+			return selected == null ? 0L : roundPositive(selected);
 		}
+		if (PriceCache.hasBazaarProduct(resolvedItemId)) return 0L;
 		PriceCache.PriceLookup lookup = PriceCache.get(resolvedItemId);
 		if (lookup != null) return roundPositive(lookup.price());
 
@@ -288,9 +272,9 @@ public final class DungeonProfitPricing {
 		if (auctionData != null) {
 			Double lbin = auctionData.lbin();
 			if (lbin != null && lbin > 0.0D) return roundPositive(lbin);
-			Double p3d = auctionData.p3d();
+			Double p3d = auctionData.saleMedian();
 			if (p3d != null && p3d > 0.0D) return roundPositive(p3d);
-			Double p7d = auctionData.p7d();
+			Double p7d = auctionData.robustAsk();
 			if (p7d != null && p7d > 0.0D) return roundPositive(p7d);
 		}
 		return 0L;
@@ -298,19 +282,19 @@ public final class DungeonProfitPricing {
 
 	private static Double selectedBazaarPrice(PriceCache.BazaarPriceData data, DrtConfig config) {
 		String mode = normalizedBazaarMode(config);
-		// Vyriv returns explicit zeros as valid sell quotes (0 coins). Missing fields stay null.
+		// An unavailable side stays unknown rather than substituting the opposite transaction.
 		if (mode.equals("ORDER")) {
-			return firstPresent(data.sellOffer(), data.instantSell());
+			return firstPresent(data.sellOffer());
 		}
-		return firstPresent(data.instantSell(), data.sellOffer());
+		return firstPresent(data.instantSell());
 	}
 
 	private static Double selectedBazaarCostPrice(PriceCache.BazaarPriceData data, DrtConfig config) {
 		String mode = normalizedBazaarMode(config);
 		if (mode.equals("ORDER")) {
-			return firstPresent(data.buyOrder(), data.instantBuy());
+			return firstPresent(data.buyOrder());
 		}
-		return firstPresent(data.instantBuy(), data.buyOrder());
+		return firstPresent(data.instantBuy());
 	}
 
 	private static String normalizedBazaarMode(DrtConfig config) {
@@ -326,7 +310,7 @@ public final class DungeonProfitPricing {
 		return faction.equals("BARBARIAN") ? "BARBARIAN" : "MAGE";
 	}
 
-	private static Long resolveForcedKuudraSalvageValue(String itemId, String rawName, DrtConfig config) {
+	private static Double resolveForcedKuudraSalvageValue(String itemId, String rawName, DrtConfig config) {
 		if (config == null || itemId == null || itemId.isBlank()) return null;
 		KuudraSalvageCategory category = kuudraSalvageCategory(itemId);
 		if (category == null) return null;
@@ -336,9 +320,9 @@ public final class DungeonProfitPricing {
 			case EQUIPMENT -> config.forceSalvageEquipment;
 		};
 		if (!enabled) return null;
-		if (!config.essenceCountsTowardProfit) return 0L;
-		long crimsonEssencePrice = resolveSellValue(ITEM_CRIMSON_ESSENCE, config);
-		if (crimsonEssencePrice <= 0L) return 0L;
+		if (!config.essenceCountsTowardProfit) return 0.0D;
+		double crimsonEssencePrice = resolveSellValueExact(ITEM_CRIMSON_ESSENCE, config);
+		if (!Double.isFinite(crimsonEssencePrice)) return Double.NaN;
 		int essence = adjustedSalvageEssence(baseForcedSalvageEssence(category, rawName), config);
 		return crimsonEssencePrice * Math.max(0, essence);
 	}
@@ -461,11 +445,6 @@ public final class DungeonProfitPricing {
 		return maxPercent * cappedLevel / 100.0D;
 	}
 
-	private static long resolveSellValue(String itemId, DrtConfig config) {
-		double exact = resolveSellValueExact(itemId, config);
-		return Double.isFinite(exact) ? Math.round(exact) : 0L;
-	}
-
 	private static double resolveSellValueExact(String itemId, DrtConfig config) {
 		if (itemId == null || itemId.isBlank()) return Double.NaN;
 		PriceCache.BazaarPriceData bazaarData = PriceCache.getBazaar(itemId);
@@ -473,6 +452,7 @@ public final class DungeonProfitPricing {
 			Double selected = selectedBazaarPrice(bazaarData, config);
 			if (selected != null) return selected;
 		}
+		if (PriceCache.hasBazaarProduct(itemId)) return Double.NaN;
 		PriceCache.PriceLookup lookup = PriceCache.get(itemId);
 		if (lookup != null) return lookup.price();
 		return Double.NaN;
@@ -537,6 +517,16 @@ public final class DungeonProfitPricing {
 		return null;
 	}
 
+	private static String normalizeLootPriceId(String itemId, String rawName) {
+		if (itemId.equals("SPIRIT_PET") || itemId.equals("PET_SPIRIT")) {
+			if (rawName.contains("LEGENDARY")) return "PET-SPIRIT-LEGENDARY";
+			if (rawName.contains("EPIC")) return "PET-SPIRIT-EPIC";
+			// A name-only legacy entry has no reliable rarity-specific quote.
+			return "SPIRIT_PET";
+		}
+		return normalizePriceItemId(itemId);
+	}
+
 	private static String normalizePriceItemId(String itemId) {
 		return switch (itemId) {
 			case "SHARD_WITHER_SPECTRE" -> "SHARD_WITHER_SPECTER";
@@ -545,7 +535,7 @@ public final class DungeonProfitPricing {
 			case "SCARFS_STUDIES" -> "SCARF_STUDIES";
 			case "SPIRIT_STONE" -> "SPIRIT_DECOY";
 			case "SPIRIT_BOOTS" -> "THORNS_BOOTS";
-			case "SPIRIT_PET" -> "PET_SPIRIT";
+			case "SPIRIT_PET", "PET_SPIRIT" -> "SPIRIT_PET";
 			case "WARPED_STONE" -> "AOTE_STONE";
 			case "ADAPTIVE_BLADE" -> "STONE_BLADE";
 			case "WITHER_CLOAK_SWORD" -> "WITHER_CLOAK";
@@ -582,9 +572,6 @@ public final class DungeonProfitPricing {
 		return price > 0.0D ? Math.max(1L, Math.round(price)) : 0L;
 	}
 
-	private static boolean present(Double value) {
-		return value != null && Double.isFinite(value) && value >= 0.0D;
-	}
 
 	private record KuudraKeyRecipe(long coinCost, int factionMaterialCount) {
 	}

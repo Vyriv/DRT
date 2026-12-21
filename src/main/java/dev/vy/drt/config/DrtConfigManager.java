@@ -120,6 +120,12 @@ public final class DrtConfigManager {
 				loaded.hudScale = clampHudScale(loaded.hudScale);
 				loaded.hudVisibilityMode = normalizeHudVisibilityMode(loaded.hudVisibilityMode);
 				boolean migrated = normalizeToggleFlags(loaded, root);
+				if (!root.has("pricingV2EssenceSettings")) {
+					if (loaded.witherEssenceValuePer == 2600) loaded.witherEssenceValuePer = -1;
+					if (loaded.undeadEssenceValuePer == 722) loaded.undeadEssenceValuePer = -1;
+					loaded.pricingV2EssenceSettings = true;
+					migrated = true;
+				}
 				normalizeOnboardingSettings(loaded);
 				if (loaded.legacyRunsCompleted > 0 && !loaded.floorRunCounts.containsKey("M5")) {
 					loaded.floorRunCounts.put("M5", loaded.legacyRunsCompleted);

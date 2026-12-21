@@ -34,20 +34,25 @@ public final class VyrivHttp {
 			return HttpResponse.BodySubscribers.mapping(subscriber, body -> {
 				String json = body instanceof String value ? value
 					: body instanceof byte[] bytes && bytes.length <= 8192 ? new String(bytes, StandardCharsets.UTF_8) : "";
-				String notice = restrictionMessage(info.statusCode(), json);
-				if (notice != null) {
-					synchronized (NOTICE_LOCK) {
-						long now = System.nanoTime();
-						if (now - lastNotice >= TimeUnit.MINUTES.toNanos(1)) {
-							lastNotice = now;
-							LoggerFactory.getLogger("DRT").warn("Vyriv access restricted. {}", notice);
-							restrictionNotifier.accept(notice);
-						}
-					}
-				}
+				reportRestriction(info.statusCode(), json);
 				return body;
 			});
 		};
+	}
+
+	public static String reportRestriction(int status, String json) {
+		String notice = restrictionMessage(status, json);
+		if (notice != null) {
+			synchronized (NOTICE_LOCK) {
+				long now = System.nanoTime();
+				if (now - lastNotice >= TimeUnit.MINUTES.toNanos(1)) {
+					lastNotice = now;
+					LoggerFactory.getLogger("DRT").warn("Vyriv access restricted. {}", notice);
+					restrictionNotifier.accept(notice);
+				}
+			}
+		}
+		return notice;
 	}
 
 	public static String restrictionMessage(int status, String json) {

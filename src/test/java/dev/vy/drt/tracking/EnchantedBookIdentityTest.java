@@ -36,6 +36,17 @@ class EnchantedBookIdentityTest {
 	}
 
 	@Test
+	void reportedDungeonBooksUseCanonicalIdentities() {
+		String[][] books = {
+			{"Feather Falling VI", "FEATHER_FALLING_6"}, {"Infinite Quiver VI", "INFINITE_QUIVER_6"},
+			{"Combo I", "ULTIMATE_COMBO_1"}, {"Bank I", "ULTIMATE_BANK_1"},
+			{"Bank II", "ULTIMATE_BANK_2"}, {"Bank III", "ULTIMATE_BANK_3"},
+			{"No Pain No Gain II", "ULTIMATE_NO_PAIN_NO_GAIN_2"}, {"Jerry I", "ULTIMATE_JERRY_1"}
+		};
+		for (String[] book : books) assertEquals("ENCHANTMENT_" + book[1], EnchantedBookIdentity.parse("Enchanted Book (" + book[0] + ")").itemId());
+	}
+
+	@Test
 	void rejectsGenericOrMalformedBooks() {
 		assertNull(EnchantedBookIdentity.parse("Enchanted Book"));
 		assertNull(EnchantedBookIdentity.parse("Enchanted Book (Rejuvenate 1)"));

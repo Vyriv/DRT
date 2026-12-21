@@ -8,7 +8,7 @@ on:
       tag:
         description: Existing GitHub Release tag to publish to Modrinth
         required: true
-        default: "1.1.1"
+        default: "1.2.0"
 
 permissions:
   contents: read
@@ -101,6 +101,10 @@ jobs:
             --clobber
 
           test -f "$JAR_NAME"
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern SHA256SUMS.txt --clobber
+          awk -v name="$JAR_NAME" 'NF == 2 && length($1) == 64 && $1 !~ /[^0-9a-f]/ && $2 == name { print; found++ }
+            END { exit (found == 1 ? 0 : 1) }' SHA256SUMS.txt > selected.sha256
+          sha256sum --check --strict selected.sha256
           echo "Downloaded $(wc -c < "$JAR_NAME") bytes: $JAR_NAME"
 
           # Reject sources jars and non-release artifacts if a pattern is too broad.

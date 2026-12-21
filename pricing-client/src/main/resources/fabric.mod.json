@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "vyriv_pricing_client",
+  "version": "2.0.4",
+  "name": "Vyriv Pricing Client",
+  "environment": "client",
+  "description": "Shared bundled market pricing transport for Vyriv mods",
+  "depends": { "java": ">=21" }
+}

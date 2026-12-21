@@ -17,8 +17,8 @@ public final class DrtSettingsValidation {
 		config.kuudraPetLevel = clamp(config.kuudraPetLevel, 1, 100);
 		config.coolForgedLevel = clamp(config.coolForgedLevel, 1, 5);
 		config.crimsonEssenceBonusPercent = clamp(config.crimsonEssenceBonusPercent, 0, 100);
-		config.witherEssenceValuePer = Math.max(0, config.witherEssenceValuePer);
-		config.undeadEssenceValuePer = Math.max(0, config.undeadEssenceValuePer);
+		config.witherEssenceValuePer = Math.max(-1, config.witherEssenceValuePer);
+		config.undeadEssenceValuePer = Math.max(-1, config.undeadEssenceValuePer);
 		String priceMode = normalized(config.bazaarPriceMode, "INSTANT");
 		config.bazaarPriceMode = switch (priceMode) {
 			case "ORDER", "SELL_OFFER", "BUY_ORDER" -> "ORDER";
