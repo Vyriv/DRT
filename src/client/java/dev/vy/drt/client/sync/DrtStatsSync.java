@@ -170,9 +170,10 @@ public final class DrtStatsSync {
 				yield StatsSyncSchedule.afterSuccess(remaining > 0);
 			}
 			case 401 -> {
-                dev.vy.drt.client.sync.auth.DrtSessionAuth.invalidate();
-                lastStatus = "Account authentication expired. Retrying automatically.";
-                yield retryDelay();
+				boolean expired = dev.vy.drt.client.sync.auth.DrtSessionAuth.handleUnauthorized(response.request(), response.body());
+				lastStatus = expired ? "Account authentication expired. Retrying automatically."
+					: "Statistics request was rejected (HTTP 401). Retrying automatically.";
+				yield retryDelay();
 			}
 			case 429 -> {
 				OptionalLong retryAfter = response.headers().firstValueAsLong("Retry-After");
@@ -197,6 +198,9 @@ public final class DrtStatsSync {
 			return null;
 		}
 		if (response.statusCode() != 200) {
+			if (response.statusCode() == 401) {
+				dev.vy.drt.client.sync.auth.DrtSessionAuth.handleUnauthorized(response.request(), response.body());
+			}
 			lastStatus = "Statistics registration failed with HTTP " + response.statusCode() + ". Retrying automatically.";
 			return null;
 		}
@@ -341,8 +345,9 @@ public final class DrtStatsSync {
 			HttpRequest request = DrtApi.send(ME_URI, "DELETE", null, token);
 			HttpResponse<String> response = DrtApi.HTTP.send(request, VyrivHttp.textBody());
 			if (response.statusCode() == 401) {
-                dev.vy.drt.client.sync.auth.DrtSessionAuth.invalidate();
-                return "§c[DRT] Account authentication expired. No deletion was confirmed. Try again shortly.";
+				boolean expired = dev.vy.drt.client.sync.auth.DrtSessionAuth.handleUnauthorized(response.request(), response.body());
+				return expired ? "§c[DRT] Account authentication expired. No deletion was confirmed. Try again shortly."
+					: "§c[DRT] Deletion request rejected (HTTP 401). No deletion was confirmed. Try again shortly.";
 			}
 			if (response.statusCode() != 200) {
 				return "§c[DRT] Statistics Sharing is OFF, but the uploads could not be deleted right now (HTTP "

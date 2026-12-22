@@ -43,7 +43,7 @@ public final class DrtDungeonStatsClient {
 		if (cached != null && cached.expiresAt() > System.currentTimeMillis()) return CompletableFuture.completedFuture(cached.result());
 		return IN_FLIGHT.computeIfAbsent(key, ignored -> DrtStatsSync.accessToken().thenCompose(token -> {
 			if (token == null) return CompletableFuture.completedFuture(new Result(State.UNAVAILABLE, null,
-				"DRT authentication is unavailable. Retry after reconnecting."));
+				"Statistics access is temporarily unavailable. Try again shortly."));
 			return CompletableFuture.supplyAsync(() -> request(player, token), WORKERS);
 		}).whenComplete((result, error) -> {
 			IN_FLIGHT.remove(key);
@@ -58,7 +58,14 @@ public final class DrtDungeonStatsClient {
 			String encoded = URLEncoder.encode(player.trim(), StandardCharsets.UTF_8).replace("+", "%20");
 			URI uri = URI.create(DrtApi.BASE_URL + "/v1/drt/dungeons/player/" + encoded);
 			HttpResponse<String> response = DrtApi.HTTP.send(DrtApi.send(uri, "GET", null, token), VyrivHttp.textBody());
+			if (response.statusCode() == 401) {
+				boolean expired = dev.vy.drt.client.sync.auth.DrtSessionAuth.handleUnauthorized(response.request(), response.body());
+				return new Result(State.UNAVAILABLE, null, expired ? "DRT session expired. Try again shortly."
+					: "Statistics request was rejected (HTTP 401).");
+			}
 			if (response.statusCode() == 429) return new Result(State.RATE_LIMITED, null, "Rate limited. Try again shortly.");
+			if (response.statusCode() >= 500) return new Result(State.UNAVAILABLE, null,
+				"Statistics service unavailable (HTTP " + response.statusCode() + "). Try again shortly.");
 			JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
 			if (response.statusCode() != 200) return new Result(State.UNAVAILABLE, null, message(root));
 			DungeonPlayerStats stats = DungeonPlayerStats.parse(root);

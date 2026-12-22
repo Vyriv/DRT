@@ -183,7 +183,8 @@ public final class DrtSessionAuth {
 			if (currentToken && invalidatingCause) {
 				invalidateLocked();
 				invalidated = true;
-			} else if (currentToken) {
+			} else if (currentToken && ("invalid_request_proof".equals(cause)
+				|| "request_replayed".equals(cause) || "request_timestamp_out_of_window".equals(cause))) {
 				setFailure(Failure.AUTH_REJECTED, "resource 401 cause=" + cause);
 			}
 		}
