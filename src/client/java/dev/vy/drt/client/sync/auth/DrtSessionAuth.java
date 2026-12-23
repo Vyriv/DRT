@@ -15,7 +15,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
-import java.time.Instant;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Set;
@@ -37,13 +37,17 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
 
 /**
- * DRT → api.vyriv.dev session proof (JWT only).
+ * DRT session proof for api.vyriv.dev (JWT only).
  *
  * <p>Minecraft access tokens are used only for the official Mojang/authlib
  * Minecraft session joinServer call. They are never sent to
  * api.vyriv.dev / Vyriv / Cloudflare / logging.
  */
 public final class DrtSessionAuth {
+	private static final AuthClock AUTH_CLOCK = new AuthClock(Clock.systemUTC(), System::nanoTime);
+	private static final long SESSION_TIME_ORIGIN = System.currentTimeMillis();
+	private static final long SESSION_NANO_ORIGIN = System.nanoTime();
+	private static long sessionNow() { return SESSION_TIME_ORIGIN + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - SESSION_NANO_ORIGIN); }
 	private static final URI API_BASE = DrtApi.base();
 	private static final URI AUTH_CHALLENGE_URI = API_BASE.resolve("/v1/drt/auth/challenge");
 	private static final URI AUTH_URI = API_BASE.resolve("/v1/drt/auth/exchange");
@@ -111,13 +115,19 @@ public final class DrtSessionAuth {
 		String sign(String transcript) throws Exception;
 	}
 
-	record RenewReply(int status, String body, String origin) {
+	record RenewReply(int status, String body, String origin, boolean clockCorrected) {
+		RenewReply(int status, String body, String origin) { this(status, body, origin, false); }
 		static final RenewReply NO_RESPONSE = new RenewReply(-1, "", "none");
 	}
 
 	static volatile RenewTransport renewTransport = request -> {
+		long started = System.nanoTime();
 		HttpResponse<String> response = HTTP.send(request, VyrivHttp.textBody());
-		return new RenewReply(response.statusCode(), response.body() == null ? "" : response.body(), responseOrigin(response));
+		int status = response.statusCode();
+		boolean corrected = (status >= 200 && status < 300 || status == 401
+			&& "request_timestamp_out_of_window".equals(unauthorizedCause(response.body())))
+			&& AUTH_CLOCK.observe(response, started, System.nanoTime());
+		return new RenewReply(status, response.body() == null ? "" : response.body(), responseOrigin(response), corrected);
 	};
 	static volatile RequestSigner requestSigner = transcript -> DrtInstallKey.load().sign(transcript);
 
@@ -127,6 +137,7 @@ public final class DrtSessionAuth {
 	private static volatile UUID cachedProfileId;
 	private static volatile long sessionDeadlineMillis;
 	private static int renewFailures;
+	private static long clockRetryAtMillis;
 	private static final SessionAuthPolicy.CredentialBackoff CREDENTIAL_BACKOFF = new SessionAuthPolicy.CredentialBackoff();
 	private static volatile long nextMojangAuthAttemptAtMillis;
 	private static Failure cooldownFailure = Failure.NONE;
@@ -176,6 +187,7 @@ public final class DrtSessionAuth {
 
 	private static void invalidateLocked() {
 		cachedJwt = null;
+		clockRetryAtMillis = 0L;
 		expiresAtMillis = 0L;
 		usableUntilMillis = 0L;
 		cachedProfileId = null;
@@ -213,7 +225,7 @@ public final class DrtSessionAuth {
 				? ""
 				: rejectedRequest.headers().firstValue("Authorization").orElse("");
 			currentToken = cachedJwt != null && authorization.equals("Bearer " + cachedJwt);
-			validForMillis = Math.max(0L, expiresAtMillis - System.currentTimeMillis());
+			validForMillis = Math.max(0L, expiresAtMillis - sessionNow());
 			cooldownMillis = remainingAuthCooldownMillis();
 			if (currentToken && invalidatingCause) {
 				invalidateLocked();
@@ -221,6 +233,9 @@ public final class DrtSessionAuth {
 			} else if (currentToken && ("invalid_request_proof".equals(cause)
 				|| "request_replayed".equals(cause) || "request_timestamp_out_of_window".equals(cause))) {
 				setFailure(Failure.AUTH_REJECTED, "resource 401 cause=" + cause);
+				if ("request_timestamp_out_of_window".equals(cause) && isTokenValid()
+					&& sessionDeadlineMillis - sessionNow() >= SessionAuthPolicy.MIN_RENEWABLE_MILLIS
+					&& clockRetryAtMillis <= sessionNow()) requestToken(true);
 			}
 		}
 		String correlationId = rejectedRequest == null
@@ -263,7 +278,7 @@ public final class DrtSessionAuth {
 	}
 
 	public static long remainingAuthCooldownMillis() {
-		return Math.max(0L, nextMojangAuthAttemptAtMillis - System.currentTimeMillis());
+		return Math.max(0L, nextMojangAuthAttemptAtMillis - sessionNow());
 	}
 
 	/** True when an authenticated resource request can go out now without forcing a new Mojang proof. */
@@ -305,7 +320,7 @@ public final class DrtSessionAuth {
 
 	private static void pauseAuth(Failure failure, String detail, long pauseMillis) {
 		synchronized (LOCK) {
-			nextMojangAuthAttemptAtMillis = System.currentTimeMillis() + pauseMillis;
+			nextMojangAuthAttemptAtMillis = sessionNow() + pauseMillis;
 			cooldownFailure = failure;
 			cooldownDetail = detail;
 			setFailure(failure, detail);
@@ -356,7 +371,7 @@ public final class DrtSessionAuth {
 
 	private static void signRequest(HttpRequest.Builder builder, String method, URI uri, String token, String correlationId)
 		throws Exception {
-		String timestamp = Long.toString(Instant.now().getEpochSecond());
+		String timestamp = Long.toString(Math.floorDiv(AUTH_CLOCK.millis(), 1000L));
 		byte[] nonceBytes = new byte[18];
 		RANDOM.nextBytes(nonceBytes);
 		String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(nonceBytes);
@@ -439,7 +454,7 @@ public final class DrtSessionAuth {
 
 	/** Non-blocking; concurrent consumers share one attempt. */
 	public static CompletableFuture<Optional<String>> bearerTokenAsync() {
-		lastUsedAtMillis = System.currentTimeMillis();
+		lastUsedAtMillis = sessionNow();
 		return requestToken(false);
 	}
 
@@ -447,13 +462,15 @@ public final class DrtSessionAuth {
 		synchronized (LOCK) {
 			dropTokenForOtherAccountLocked();
 			SessionAuthPolicy.Action action = SessionAuthPolicy.nextAction(
-				isTokenValid(), refresh, sessionDeadlineMillis - System.currentTimeMillis());
+				isTokenValid(), refresh, sessionDeadlineMillis - sessionNow());
 			if (action == SessionAuthPolicy.Action.USE_CACHED) {
 				setFailure(Failure.NONE, "");
 				return CompletableFuture.completedFuture(Optional.of(cachedJwt));
 			}
 			if (inFlight != null && !inFlight.isDone()) return inFlight;
 			boolean renew = action == SessionAuthPolicy.Action.RENEW;
+			if (renew && clockRetryAtMillis > sessionNow()) return CompletableFuture.completedFuture(
+				isTokenValid() ? Optional.of(cachedJwt) : Optional.empty());
 			if (!renew && cooldownActive()) return CompletableFuture.completedFuture(Optional.empty());
 			inFlight = CompletableFuture.supplyAsync(
 					renew ? DrtSessionAuth::renewOnce : DrtSessionAuth::authenticateOnce, AUTH_EXECUTOR)
@@ -480,7 +497,7 @@ public final class DrtSessionAuth {
 	// Only one pending refresh, and only while DRT is in use.
 	private static void scheduleRefresh() {
 		synchronized (LOCK) {
-			long delayMillis = Math.max(30_000L, usableUntilMillis - System.currentTimeMillis());
+			long delayMillis = Math.max(30_000L, usableUntilMillis - sessionNow());
 			scheduleRefreshLocked(delayMillis);
 		}
 	}
@@ -493,14 +510,14 @@ public final class DrtSessionAuth {
 				if (generation != refreshGeneration) return;
 				pendingRefresh = null;
 				boolean renewable = isTokenValid()
-					&& sessionDeadlineMillis - System.currentTimeMillis() >= SessionAuthPolicy.MIN_RENEWABLE_MILLIS;
-				if (!renewable && System.currentTimeMillis() - lastUsedAtMillis > REFRESH_WHILE_USED_MILLIS) return;
+					&& sessionDeadlineMillis - sessionNow() >= SessionAuthPolicy.MIN_RENEWABLE_MILLIS;
+				if (!renewable && sessionNow() - lastUsedAtMillis > REFRESH_WHILE_USED_MILLIS) return;
 				long cooldownMillis = renewable ? 0L : remainingAuthCooldownMillis();
 				if (cooldownMillis > 0L) {
 					DungeonRunTracker.LOGGER.info(
 						"DRT session refresh deferred proofCooldownMs={} tokenValidForMs={}",
 						cooldownMillis,
-						Math.max(0L, expiresAtMillis - System.currentTimeMillis())
+						Math.max(0L, expiresAtMillis - sessionNow())
 					);
 					scheduleRefreshLocked(cooldownMillis + 250L);
 					return;
@@ -512,7 +529,7 @@ public final class DrtSessionAuth {
 
 	private static boolean isTokenValid() {
 		return cachedJwt != null && !cachedJwt.isBlank()
-			&& System.currentTimeMillis() < expiresAtMillis - TOKEN_EXPIRY_SAFETY_MILLIS;
+			&& sessionNow() < expiresAtMillis - TOKEN_EXPIRY_SAFETY_MILLIS;
 	}
 
 	// Account switchers can replace the Minecraft user mid-game; never send one account's JWT for another.
@@ -538,13 +555,14 @@ public final class DrtSessionAuth {
 	}
 
 	private static void installTokenLocked(String token, long expiresInSeconds, long sessionExpiresInSeconds, UUID profileId) {
-		long now = System.currentTimeMillis();
+		long now = sessionNow();
 		cachedJwt = token;
 		expiresAtMillis = now + (expiresInSeconds * 1000L);
 		usableUntilMillis = expiresAtMillis - Math.min(REFRESH_SKEW_MILLIS, expiresInSeconds * 1000L / 2L);
 		cachedProfileId = profileId;
 		sessionDeadlineMillis = sessionExpiresInSeconds > 0L ? now + (sessionExpiresInSeconds * 1000L) : 0L;
 		renewFailures = 0;
+		clockRetryAtMillis = 0L;
 		scheduleRefresh();
 	}
 
@@ -561,6 +579,13 @@ public final class DrtSessionAuth {
 			profileId = cachedProfileId;
 		}
 		if (source == null) return authenticateOnce();
+		return renewOnce(source, profileId, true);
+	}
+
+	private static Optional<String> renewOnce(String source, UUID profileId, boolean allowClockRetry) {
+		synchronized (LOCK) {
+			if (!source.equals(cachedJwt) || !isTokenValid()) return Optional.ofNullable(isTokenValid() ? cachedJwt : null);
+		}
 		String correlationId = UUID.randomUUID().toString();
 		long startedAtMillis = System.currentTimeMillis();
 		RenewReply reply;
@@ -583,6 +608,20 @@ public final class DrtSessionAuth {
 		logAuthStage(correlationId, "refresh_response", startedAtMillis, reply.status() > 0 ? reply.status() : null, reply.origin());
 		String cause = unauthorizedCause(reply.body());
 		SessionAuthPolicy.RenewOutcome outcome = SessionAuthPolicy.classifyRenewal(reply.status(), cause);
+		if (reply.status() == 401 && "request_timestamp_out_of_window".equals(cause)) {
+			synchronized (LOCK) {
+				if (!source.equals(cachedJwt)) return Optional.ofNullable(isTokenValid() ? cachedJwt : null);
+				if (!allowClockRetry || !reply.clockCorrected()) {
+					setFailure(Failure.AUTH_REJECTED, "refresh status=401 cause=" + cause);
+					// Do not repeatedly sign the same failing proof. Keep the current JWT until expiry.
+					clockRetryAtMillis = sessionNow() + 300_000L;
+					scheduleRefreshLocked(Math.min(300_000L, Math.max(1L, expiresAtMillis - sessionNow())));
+					return isTokenValid() ? Optional.of(cachedJwt) : Optional.empty();
+				}
+			}
+			DungeonRunTracker.LOGGER.info("DRT auth clock corrected from HTTPS API response; retrying renewal");
+			return renewOnce(source, profileId, false);
+		}
 		if (outcome == SessionAuthPolicy.RenewOutcome.RENEWED) {
 			try {
 				JsonObject root = JsonParser.parseString(reply.body()).getAsJsonObject();
@@ -630,7 +669,7 @@ public final class DrtSessionAuth {
 					if (!source.equals(cachedJwt)) return Optional.ofNullable(isTokenValid() ? cachedJwt : null);
 					renewFailures++;
 					long delay = SessionAuthPolicy.renewRetryDelayMillis(
-						renewFailures, expiresAtMillis - System.currentTimeMillis());
+						renewFailures, expiresAtMillis - sessionNow());
 					if (delay > 0L) {
 						scheduleRefreshLocked(delay);
 					} else {
@@ -693,7 +732,9 @@ public final class DrtSessionAuth {
 				.POST(HttpRequest.BodyPublishers.ofString(challengeBody, StandardCharsets.UTF_8))
 				.build();
 			logAuthStage(correlationId, "challenge_request_started", authStartedAtMillis, null);
+			long challengeStarted = System.nanoTime();
 			HttpResponse<String> challengeResponse = HTTP.send(challengeRequest, VyrivHttp.textBody());
+			if (challengeResponse.statusCode() == 200) AUTH_CLOCK.observe(challengeResponse, challengeStarted, System.nanoTime());
 			logAuthStage(
 				correlationId,
 				"challenge_response",
@@ -781,15 +822,19 @@ public final class DrtSessionAuth {
 				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
 				.build();
 			logAuthStage(correlationId, "exchange_request_started", authStartedAtMillis, null);
+			long exchangeStarted = System.nanoTime();
 			HttpResponse<String> response = HTTP.send(request, VyrivHttp.textBody());
 			int status = response.statusCode();
+			if (status == 200) AUTH_CLOCK.observe(response, exchangeStarted, System.nanoTime());
 			logAuthStage(correlationId, "exchange_response", authStartedAtMillis, status, responseOrigin(response));
 			if (status == 502 || status == 504) {
 				// The API keeps the signed challenge available after transient Mojang
 				// failures. Retry this exact exchange once without another joinServer call.
 				logAuthStage(correlationId, "exchange_retry_started", authStartedAtMillis, status);
+				exchangeStarted = System.nanoTime();
 				response = HTTP.send(request, VyrivHttp.textBody());
 				status = response.statusCode();
+				if (status == 200) AUTH_CLOCK.observe(response, exchangeStarted, System.nanoTime());
 				logAuthStage(
 					correlationId,
 					"exchange_retry_response",
@@ -834,7 +879,7 @@ public final class DrtSessionAuth {
 			DungeonRunTracker.LOGGER.info(
 				"DRT session token installed ttlSeconds={} refreshInMs={} renewableForSeconds={} proofCooldownMs={}",
 				expiresInSeconds,
-				Math.max(0L, usableUntilMillis - System.currentTimeMillis()),
+				Math.max(0L, usableUntilMillis - sessionNow()),
 				sessionExpiresInSeconds,
 				remainingAuthCooldownMillis()
 			);

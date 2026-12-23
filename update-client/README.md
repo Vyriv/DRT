@@ -1,25 +1,39 @@
-# Shared Vyriv updater
+# Shared updater
 
-The source and build definition in BetterPV and DRT are synchronized copies of one updater library. The existing JVM property election selects the coordinator. The helper is packaged inside the shared library and uses Minecraft's Java runtime.
+BetterPV and DRT share the same updater. If you have both mods installed, only one handles updates.
 
-## Signing
+## How updates work
 
-VyAPI requires a base64 PKCS#8 Ed25519 private key in the secret environment variable VYRIV_UPDATE_SIGNING_KEY. The corresponding base64 X.509 DER public key must be supplied as VYRIV_UPDATE_PUBLIC_KEY when building both mods. Keep the private key in secret storage, never in source, release assets, client JARs or logs. Publish only approved stable release assets with GitHub SHA-256 digests. The API signs bounded cached metadata obtained from the two fixed official repositories. The client validates the signature, release identity, checksum and actual Fabric dependencies. With no bundled key automatic update discovery is disabled and the old notice remains available.
+The mods check my API for new releases from their official GitHub repositories. Updates are digitally signed and checked for authenticity, file integrity and Minecraft compatibility before installation.
 
-For rotation, distribute a compatible client containing the replacement public key through the existing trusted release process before switching the API secret. The current implementation supports one trusted key, so clients with the previous key require a manual update during rotation. Do not replace a compromised key using a manifest signed only by that key.
+Nothing is installed automatically. You choose whether to download and install an update.
 
-## Installation
+Once approved, the updater uses Minecraft's existing Java installation to run a small, bundled installation helper. This allows it to replace the mod JAR after Minecraft closes, since files can be locked while the game is running.
 
-After consent the coordinator stages selected verified JARs in the instance config/vyriv-updater/install-* directory and extracts the worker. Minecraft holds an exclusive lock in its unique staging directory for its entire process lifetime. The worker validates the plan and checks the PID and creation time where available. It requires the staging lock to be held before acknowledging readiness and waits for Minecraft to accept the acknowledgement and release the lock (maximum 48 hours). An OS-released lock also covers unexpected JVM termination and is independent of PID reuse or optional process metadata.
+The helper backs up the original JAR before replacing it. If something goes wrong, it fails safely and keeps the existing installation intact.
 
-Updated clients hold a shared instance lock from Fabric pre-launch until JVM exit. The worker retains the existing installation lock and requires an exclusive instance lock before replacing any JAR. If another cooperating Minecraft session is still running, installation fails safely. When the worker starts installing, pre-launch refuses a new updated game session until the worker finishes. Fabric pre-launch occurs after initial mod discovery, and older clients cannot participate in this lock, so an immediate relaunch of an older client remains a race. Wait for the helper to finish before restarting.
+The updater also uses file locks to avoid replacing mods while another supported Minecraft instance is running. Older versions do not support these locks, so please wait for the installation to finish before reopening the game.
 
-The worker backs up each original JAR and atomically replaces its contents using a verified sibling temporary file. Original filenames are retained to avoid missing or duplicate mod IDs during interruption. Backups and results stay outside mods. Filesystems without reliable file locking or atomic replacement, changed artifacts, duplicate IDs and detected managed installations fail safely. The per-installation helper log records exceptions and installation results.
+An update is only reported as successful once the correct version is loaded.
 
-The shared library version is 1.1.1. A fixed BetterPV or DRT pre-launch entrypoint takes priority over an older updater reservation. If both installed mods use the affected updater, manually install a fixed mod first. Open the fixed mod's screen to update the other mod through the usual signed flow. A new coordinator class name prevents an older mod JAR from shadowing the fixed code.
+## Signing and security
 
-A successful post-update notice requires the actual loaded version and hash to match the signed plan; a downloaded artifact alone is insufficient. A new startup can identify a completed atomic move even if the worker died before recording its result.
+The production public key is bundled with both mods. The private signing key is stored securely on my API and is never included in the mods or their source code.
 
-## Validation limits
+The updater will not accept unsigned updates, invalid signatures or files that do not match the expected checksum.
 
-The default local build contains no production public key. Automated tests generate their own ephemeral key and use isolated temporary JARs. Live end-to-end UI and launcher tests require a separately configured trusted signing environment and an officially published newer compatible artifact. No production key or configuration is created by the build. Managed launcher detection is conservative and incomplete; use the launcher or the official download page when ownership is uncertain.
+If the signing key ever needs to be replaced, users may need to manually download a newer version containing the replacement public key.
+
+## Compatibility
+
+Both mods currently use version 1.1.1 of the shared updater.
+
+If you have an older version with a broken updater, manually updating either mod may allow you to update the other normally.
+
+If your launcher manages mod installations, use its built-in update system instead when appropriate.
+
+## Testing
+
+The updater has automated tests covering signature verification, file integrity, installation safety and failure recovery.
+
+Full in-game testing requires a trusted signing environment and a newer compatible release.
