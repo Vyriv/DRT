@@ -7,13 +7,17 @@ import java.net.http.HttpRequest;
 import java.time.Duration;
 
 /** Shared HTTP plumbing for DRT's api.vyriv.dev calls. */
-final class DrtApi {
+public final class DrtApi {
 	/** Overridable with -Ddrt.api.url=http://localhost:3000 for local testing. */
 	static final String BASE_URL = System.getProperty("drt.api.url", "https://api.vyriv.dev").replaceAll("/+$", "");
 	static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 	private static final Duration TIMEOUT = Duration.ofSeconds(15);
 
 	private DrtApi() {
+	}
+
+	public static URI base() {
+		return URI.create(BASE_URL);
 	}
 
 	static HttpRequest post(URI uri, String json, String bearerToken) {

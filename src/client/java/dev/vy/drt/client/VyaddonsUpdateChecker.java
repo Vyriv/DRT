@@ -3,6 +3,7 @@ package dev.vy.drt.client;
 import dev.vy.drt.http.VyrivHttp;
 import dev.vy.announcements.SharedAnnouncements;
 import dev.vy.drt.client.sync.auth.DrtSessionAuth;
+import dev.vy.drt.client.sync.DrtApi;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -123,7 +124,7 @@ public final class VyaddonsUpdateChecker {
 
 	private static String privateAnnouncements() {
 		try {
-			URI uri = URI.create("https://api.vyriv.dev/v1/drt/announcements");
+			URI uri = DrtApi.base().resolve("/v1/drt/announcements");
 			HttpRequest.Builder builder = VyrivHttp.request(uri).timeout(TIMEOUT).GET();
 			if (!DrtSessionAuth.applyAuthHeaders(builder, uri, "GET")) return null;
 			HttpRequest request = builder.build();

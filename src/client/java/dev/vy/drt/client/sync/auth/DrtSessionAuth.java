@@ -6,6 +6,7 @@ import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.InvalidCredentialsException;
 
 import dev.vy.drt.DungeonRunTracker;
+import dev.vy.drt.client.sync.DrtApi;
 import dev.vy.drt.http.VyrivHttp;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -42,9 +44,10 @@ import net.minecraft.network.chat.Style;
  * api.vyriv.dev / Vyriv / Cloudflare / logging.
  */
 public final class DrtSessionAuth {
-	private static final URI AUTH_CHALLENGE_URI = URI.create("https://api.vyriv.dev/v1/drt/auth/challenge");
-	private static final URI AUTH_URI = URI.create("https://api.vyriv.dev/v1/drt/auth/exchange");
-	private static final URI AUTH_REFRESH_URI = URI.create("https://api.vyriv.dev/v1/drt/auth/refresh");
+	private static final URI API_BASE = DrtApi.base();
+	private static final URI AUTH_CHALLENGE_URI = API_BASE.resolve("/v1/drt/auth/challenge");
+	private static final URI AUTH_URI = API_BASE.resolve("/v1/drt/auth/exchange");
+	private static final URI AUTH_REFRESH_URI = API_BASE.resolve("/v1/drt/auth/refresh");
 	private static final Duration TIMEOUT = Duration.ofSeconds(12);
 	private static final long REFRESH_SKEW_MILLIS = 60_000L;
 	private static final long TOKEN_EXPIRY_SAFETY_MILLIS = 5_000L;
@@ -52,6 +55,38 @@ public final class DrtSessionAuth {
 	private static final SessionAuthConnectionGate CONNECTION_GATE = new SessionAuthConnectionGate(System::nanoTime);
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 	private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+	private static final Set<String> AUTH_CAUSES = Set.of("unauthorized", "session_reauth_required",
+		"session_refresh_rejected", "session_revoked_or_expired", "access_restricted", "auth_v1_disabled",
+		"invalid_request_proof", "request_replayed", "request_timestamp_out_of_window", "rate_limited",
+		"invalid_auth_request", "invalid_public_key", "challenge_invalid_or_expired", "session_auth_unavailable",
+		"authentication_unavailable", "session_verify_failed", "access_check_unavailable", "payload_too_large",
+		"identity_mismatch");
+
+	static String newClientNonce() {
+		byte[] random = new byte[32];
+		RANDOM.nextBytes(random);
+		return java.util.HexFormat.of().formatHex(random);
+	}
+
+	static String mojangServerId(JsonObject challenge, String username, String publicKey, String clientNonce)
+		throws java.security.NoSuchAlgorithmException {
+		if (challenge.has("serverId") || !challenge.has("challengeId") || !challenge.get("challengeId").isJsonPrimitive()
+			|| !challenge.getAsJsonPrimitive("challengeId").isString()
+			|| !requiredString(challenge, "challengeId").matches("[A-Za-z0-9_-]{43}")
+			|| !challenge.has("success") || !challenge.get("success").isJsonPrimitive()
+			|| !challenge.getAsJsonPrimitive("success").isBoolean() || !challenge.get("success").getAsBoolean()
+			|| !challenge.has("protocol") || !challenge.get("protocol").isJsonPrimitive()
+			|| !challenge.getAsJsonPrimitive("protocol").isNumber() || !"2".equals(challenge.get("protocol").getAsString())
+			|| !challenge.has("expiresIn") || !challenge.get("expiresIn").isJsonPrimitive()
+			|| !challenge.getAsJsonPrimitive("expiresIn").isNumber() || !"60".equals(challenge.get("expiresIn").getAsString())) {
+			throw new IllegalArgumentException("Invalid DRT auth challenge");
+		}
+		// Every input to the Mojang value comes from this client.
+		byte[] hash = MessageDigest.getInstance("SHA-256")
+			.digest(String.join("\n", "api.vyriv.dev/drt/mojang/v1", username, publicKey, clientNonce)
+				.getBytes(StandardCharsets.UTF_8));
+		return java.util.HexFormat.of().formatHex(hash, 0, 20);
+	}
 	private static final Object LOCK = new Object();
 	private static final ExecutorService AUTH_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "DRT-SessionAuth");
@@ -212,7 +247,7 @@ public final class DrtSessionAuth {
 			JsonObject root = JsonParser.parseString(responseBody).getAsJsonObject();
 			if (root.has("cause") && root.get("cause").isJsonPrimitive()) {
 				String cause = root.get("cause").getAsString();
-				if (cause != null && cause.matches("[A-Za-z0-9_]{1,80}")) {
+				if (cause != null && AUTH_CAUSES.contains(cause.toLowerCase(Locale.ROOT))) {
 					return cause.toLowerCase(Locale.ROOT);
 				}
 			}
@@ -300,13 +335,15 @@ public final class DrtSessionAuth {
 
 	/** Applies the v2 bearer token and proof of possession. */
 	public static boolean applyAuthHeaders(HttpRequest.Builder builder, URI uri, String method) {
+		if (!API_BASE.getScheme().equalsIgnoreCase(uri.getScheme()) || !java.util.Objects.equals(API_BASE.getHost(), uri.getHost())
+			|| API_BASE.getPort() != uri.getPort() || uri.getUserInfo() != null) return false;
 		Optional<String> bearer = ensureBearerToken();
 		if (bearer.isPresent()) {
 			try {
 				signRequest(builder, method, uri, bearer.get(), UUID.randomUUID().toString());
 				return true;
 			} catch (Exception exception) {
-				DungeonRunTracker.LOGGER.warn("DRT request proof failed", exception);
+				DungeonRunTracker.LOGGER.warn("DRT request proof failed ({})", exception.getClass().getSimpleName());
 				setFailure(Failure.AUTH_HTTP, "request proof failed");
 				return false;
 			}
@@ -421,7 +458,7 @@ public final class DrtSessionAuth {
 			inFlight = CompletableFuture.supplyAsync(
 					renew ? DrtSessionAuth::renewOnce : DrtSessionAuth::authenticateOnce, AUTH_EXECUTOR)
 				.exceptionally(error -> {
-					DungeonRunTracker.LOGGER.warn("DRT session auth failed", error);
+					DungeonRunTracker.LOGGER.warn("DRT session auth failed ({})", error.getClass().getSimpleName());
 					setFailure(Failure.AUTH_HTTP, "Unexpected session authentication failure");
 					return Optional.empty();
 				});
@@ -540,7 +577,7 @@ public final class DrtSessionAuth {
 			Thread.currentThread().interrupt();
 			reply = RenewReply.NO_RESPONSE;
 		} catch (Exception exception) {
-			DungeonRunTracker.LOGGER.warn("DRT session refresh request failed: {}", exception.toString());
+			DungeonRunTracker.LOGGER.warn("DRT session refresh request failed ({})", exception.getClass().getSimpleName());
 			reply = RenewReply.NO_RESPONSE;
 		}
 		logAuthStage(correlationId, "refresh_response", startedAtMillis, reply.status() > 0 ? reply.status() : null, reply.origin());
@@ -549,7 +586,7 @@ public final class DrtSessionAuth {
 		if (outcome == SessionAuthPolicy.RenewOutcome.RENEWED) {
 			try {
 				JsonObject root = JsonParser.parseString(reply.body()).getAsJsonObject();
-				String token = requiredString(root, "token");
+				String token = requiredToken(root);
 				long expiresInSeconds = positiveLong(root, "expiresIn", 300L);
 				long sessionExpiresInSeconds = positiveLong(root, "sessionExpiresIn", 0L);
 				synchronized (LOCK) {
@@ -645,8 +682,9 @@ public final class DrtSessionAuth {
 		try {
 			DrtInstallKey installKey = DrtInstallKey.load();
 			String publicKey = installKey.publicKey();
+			String clientNonce = newClientNonce();
 			String challengeBody = "{\"username\":\"" + escapeJson(username)
-				+ "\",\"publicKey\":\"" + publicKey + "\",\"protocol\":2}";
+				+ "\",\"publicKey\":\"" + publicKey + "\",\"clientNonce\":\"" + clientNonce + "\",\"protocol\":2}";
 			HttpRequest challengeRequest = VyrivHttp.request(AUTH_CHALLENGE_URI)
 				.timeout(TIMEOUT)
 				.header("Content-Type", "application/json")
@@ -675,7 +713,7 @@ public final class DrtSessionAuth {
 			}
 			JsonObject challenge = JsonParser.parseString(challengeResponse.body()).getAsJsonObject();
 			String challengeId = requiredString(challenge, "challengeId");
-			String serverId = requiredString(challenge, "serverId");
+			String serverId = mojangServerId(challenge, username, publicKey, clientNonce);
 
 			// Check on the client thread again after the challenge round trip. No network I/O
 			// holds the lifecycle monitor, and vanilla never waits for our proof.
@@ -684,7 +722,7 @@ public final class DrtSessionAuth {
 				setFailure(Failure.SERVER_CONNECTING, "Minecraft connection changed before session proof");
 				return Optional.empty();
 			}
-			Optional<String> joinError;
+			Optional<Failure> joinError;
 			boolean sameConnection;
 			try {
 				// A reconnect after admission can still overlap an already-issued Mojang request.
@@ -697,7 +735,7 @@ public final class DrtSessionAuth {
 
 			if (joinError.isPresent()) {
 				logAuthStage(correlationId, "mojang_join_failed", authStartedAtMillis, null);
-				Failure failure = classifyJoinFailure(joinError.get());
+				Failure failure = joinError.get();
 				if (failure == Failure.INVALID_CREDENTIALS) {
 					long pauseMillis;
 					int attempts;
@@ -709,9 +747,9 @@ public final class DrtSessionAuth {
 						"DRT Minecraft login rejected by Mojang attempts={} nextProofInSeconds={}; the launcher must sign in again",
 						attempts, pauseMillis / 1000L
 					);
-					pauseAuth(failure, joinError.get(), pauseMillis);
+					pauseAuth(failure, failure.name(), pauseMillis);
 				} else {
-					pauseAuth(failure, joinError.get());
+					pauseAuth(failure, failure.name());
 				}
 				return Optional.empty();
 			}
@@ -727,11 +765,11 @@ public final class DrtSessionAuth {
 			}
 
 			String challengeTranscript = String.join("\n",
-				"drt-auth-v2", challengeId, username, serverId, publicKey);
+				"drt-auth-v2-client-nonce", challengeId, username, serverId, publicKey);
 			String signature = installKey.sign(challengeTranscript);
 			String body = "{\"challengeId\":\"" + challengeId
 				+ "\",\"username\":\"" + escapeJson(username)
-				+ "\",\"serverId\":\"" + serverId
+				+ "\",\"clientNonce\":\"" + clientNonce
 				+ "\",\"publicKey\":\"" + publicKey
 				+ "\",\"signature\":\"" + signature
 				+ "\",\"protocol\":2}";
@@ -786,7 +824,7 @@ public final class DrtSessionAuth {
 				return Optional.empty();
 			}
 
-			String token = root.get("token").getAsString();
+			String token = requiredToken(root);
 			long expiresInSeconds = positiveLong(root, "expiresIn", 300L);
 			long sessionExpiresInSeconds = positiveLong(root, "sessionExpiresIn", 0L);
 			synchronized (LOCK) {
@@ -803,11 +841,11 @@ public final class DrtSessionAuth {
 			logAuthStage(correlationId, "authentication_succeeded", authStartedAtMillis, status);
 			return Optional.of(token);
 		} catch (Exception exception) {
-			DungeonRunTracker.LOGGER.warn("DRT v2 auth request failed", exception);
+			DungeonRunTracker.LOGGER.warn("DRT v2 auth request failed ({})", exception.getClass().getSimpleName());
 			if (exception instanceof InterruptedException) {
 				Thread.currentThread().interrupt();
 			}
-			setFailure(Failure.AUTH_HTTP, exception.toString());
+			setFailure(Failure.AUTH_HTTP, "Authentication request failed");
 			return Optional.empty();
 		}
 	}
@@ -849,7 +887,7 @@ public final class DrtSessionAuth {
 	 * Registers this client session with Mojang for {@code serverId}.
 	 * Returns empty on success, or a short error tag on failure.
 	 */
-	private static Optional<String> joinMinecraftSession(
+	private static Optional<Failure> joinMinecraftSession(
 		Minecraft mc,
 		UUID profileId,
 		String accessToken,
@@ -866,13 +904,11 @@ public final class DrtSessionAuth {
 				"Minecraft joinServer rejected credentials for DRT auth user={}",
 				username
 			);
-			return Optional.of("InvalidCredentials: " + exception.toString());
-		} catch (AuthenticationException exception) {
-			DungeonRunTracker.LOGGER.warn("Minecraft joinServer failed for DRT auth: {}", exception.toString());
-			return Optional.of(joinFailureDetail(exception));
-		} catch (RuntimeException exception) {
-			DungeonRunTracker.LOGGER.warn("Minecraft joinServer failed for DRT auth: {}", exception.toString());
-			return Optional.of(joinFailureDetail(exception));
+			return Optional.of(Failure.INVALID_CREDENTIALS);
+		} catch (AuthenticationException | RuntimeException exception) {
+			Failure failure = classifyJoinFailure(joinFailureDetail(exception));
+			DungeonRunTracker.LOGGER.warn("Minecraft joinServer failed for DRT auth ({})", failure.name());
+			return Optional.of(failure);
 		}
 	}
 
@@ -968,6 +1004,14 @@ public final class DrtSessionAuth {
 			throw new IllegalArgumentException("Blank auth response field: " + key);
 		}
 		return value;
+	}
+
+	static String requiredToken(JsonObject object) {
+		String token = requiredString(object, "token");
+		if (token.length() > 2048 || !token.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")) {
+			throw new IllegalArgumentException("Invalid session token");
+		}
+		return token;
 	}
 
 	private static String requestTranscript(String method, String path, String timestamp, String nonce, String token)
