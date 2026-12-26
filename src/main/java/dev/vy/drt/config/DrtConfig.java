@@ -1,17 +1,26 @@
 package dev.vy.drt.config;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class DrtConfig implements Cloneable {
+	static DrtConfig decodeConfig(Gson gson, JsonObject root) {
+		// A hand-edited position must never prevent unrelated history from loading.
+		if (!CroesusPosition.valid(root.get("croesusOverlayPosition"))) root.remove("croesusOverlayPosition");
+		return gson.fromJson(root, DrtConfig.class);
+	}
+
 	/** HUD overlay visibility. Does not disable tracking or onboarding. */
 	public boolean enabled = true;
 	/** When false, skip run detection, loot capture, and loot windows. */
 	public boolean trackingEnabled = true;
 	/** Croesus chest overlay and slot highlights. */
 	public boolean croesusOverlayEnabled = true;
+	public CroesusPosition croesusOverlayPosition = CroesusPosition.DEFAULT;
 	/** Replaces Wood-Bedrock reward chest inventories with DRT's fancy reward panel. Default off. */
 	public boolean fancyMenuEnabled = false;
 	/** When false, essence items contribute 0 to profit calculations. */

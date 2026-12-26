@@ -78,7 +78,7 @@ public final class DrtConfigManager {
 		}
 		try (Reader reader = Files.newBufferedReader(CONFIG_PATH, StandardCharsets.UTF_8)) {
 			JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
-			LoadedConfig loaded = normalizeLoadedConfig(GSON.fromJson(root, DrtConfig.class), root);
+			LoadedConfig loaded = normalizeLoadedConfig(DrtConfig.decodeConfig(GSON, root), root);
 			config = loaded.config();
 			primaryConfigMalformed = false;
 			DungeonRunTracker.LOGGER.info("[DRT] Loaded config: {} loot records, {} run completions", config.runHistory.size(), config.runCompletions.size());
@@ -145,7 +145,7 @@ public final class DrtConfigManager {
 		if (Files.notExists(backup)) return null;
 		try (Reader reader = Files.newBufferedReader(backup, StandardCharsets.UTF_8)) {
 			JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
-			return normalizeLoadedConfig(GSON.fromJson(root, DrtConfig.class), root).config();
+			return normalizeLoadedConfig(DrtConfig.decodeConfig(GSON, root), root).config();
 		} catch (Exception recoveryFailure) {
 			DungeonRunTracker.LOGGER.error("[DRT] Failed to recover config backup", recoveryFailure);
 			return null;
@@ -526,6 +526,12 @@ public final class DrtConfigManager {
 		if (config.floorRunTimeMs == null) config.floorRunTimeMs = new LinkedHashMap<>();
 		long next = Math.max(0L, config.floorRunTimeMs.getOrDefault(floor, 0L) + deltaMs);
 		config.floorRunTimeMs.put(floor, next);
+		save();
+	}
+
+	public static synchronized void updateCroesusPosition(CroesusPosition position) {
+		if (position.equals(config.croesusOverlayPosition)) return;
+		config.croesusOverlayPosition = position;
 		save();
 	}
 

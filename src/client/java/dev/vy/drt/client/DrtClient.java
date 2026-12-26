@@ -7,6 +7,7 @@ import dev.vy.drt.client.cosmetics.DrtCosmetics;
 import dev.vy.drt.client.screen.DrtNavTab;
 import dev.vy.drt.client.screen.DrtOnboardingScreen;
 import dev.vy.drt.client.screen.DrtScreen;
+import dev.vy.drt.client.screen.CroesusPositionScreen;
 import dev.vy.drt.client.screen.DungeonTrackerPositionScreen;
 import dev.vy.drt.client.sync.DrtAccount;
 import dev.vy.drt.client.sync.DebugTransfer;
@@ -240,7 +241,7 @@ public final class DrtClient implements ClientModInitializer {
 			double gsy = (double) client.getWindow().getGuiScaledHeight() / Math.max(1, client.getWindow().getHeight());
 			int mx = (int) Math.round(client.mouseHandler.xpos() * gsx);
 			int my = (int) Math.round(client.mouseHandler.ypos() * gsy);
-			tracker.extractRenderState(client, guiGraphics, mx, my);
+			if (!(client.gui.screen() instanceof CroesusPositionScreen)) tracker.extractRenderState(client, guiGraphics, mx, my);
 		});
 
 		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
@@ -248,7 +249,7 @@ public final class DrtClient implements ClientModInitializer {
 			ScreenMouseEvents.allowMouseClick(screen).register(new ScreenMouseEvents.AllowMouseClick() {
 				@Override
 				public boolean allowMouseClick(Screen s, MouseButtonEvent event) {
-					if (s != client.gui.screen() || s instanceof DungeonTrackerPositionScreen) {
+					if (s != client.gui.screen() || s instanceof DungeonTrackerPositionScreen || s instanceof CroesusPositionScreen) {
 						return true;
 					}
 					if (tracker != null && tracker.handleScreenMouseClick(client, event.x(), event.y(), event.button())) {

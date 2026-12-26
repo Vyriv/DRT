@@ -22,6 +22,7 @@ public final class DebugHistory {
 		"enabled",
 		"trackingEnabled",
 		"croesusOverlayEnabled",
+		"croesusOverlayPosition",
 		"fancyMenuEnabled",
 		"essenceCountsTowardProfit",
 		"hudX",
@@ -78,6 +79,7 @@ public final class DebugHistory {
 		require(local || "uploads".equals(source));
 		JsonObject settings = local ? data.remove("settings").getAsJsonObject() : new JsonObject();
 		require(SETTINGS.containsAll(settings.keySet()));
+		if (settings.has("croesusOverlayPosition")) require(CroesusPosition.valid(settings.get("croesusOverlayPosition")));
 		if (local) require(settings.keySet().containsAll(List.of("enabled", "trackingEnabled", "hudScale", "selectedTheme")));
 		require(data.keySet().equals(local ? Set.copyOf(HISTORY) : Set.of("runCompletions", "runHistory")));
 		for (String key : List.of("runCompletions", "runHistory")) {

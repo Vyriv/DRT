@@ -1,6 +1,7 @@
 package dev.vy.drt.client.screen;
 
 final class SettingsLayout {
+	static final int GENERAL_ROWS = 6;
 	static final int MIN_ROW_HEIGHT = 18;
 	static final int MAX_ROW_HEIGHT = 32;
 	static final int SECTION_HEADING_TOP_PADDING = 7;

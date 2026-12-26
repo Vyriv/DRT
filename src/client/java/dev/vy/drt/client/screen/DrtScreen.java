@@ -2505,7 +2505,7 @@ public class DrtScreen extends Screen {
 	private static final int SETTINGS_SECTION_H = SettingsLayout.SECTION_HEIGHT;
 	private static final int SETTINGS_PANEL_INSET = 7;
 	// Rows per section: General, Loot and Pricing, Account and Privacy on the left; Kuudra and Themes on the right.
-	private static final int[] SETTINGS_LEFT_COLUMN = {5, 2, 2};
+	private static final int[] SETTINGS_LEFT_COLUMN = {SettingsLayout.GENERAL_ROWS, 2, 2};
 	private static final int[] SETTINGS_RIGHT_COLUMN = {6, 4};
 
 	private int settingsMaxScroll() {
@@ -2514,13 +2514,15 @@ public class DrtScreen extends Screen {
 
 	private int drawGeneralSettings(GuiGraphicsExtractor g, DungeonRunTrackerFeature tracker, DrtConfig config,
 		int mouseX, int mouseY, int x, int y, int w) {
-		y = drawSettingsSection(g, x, y, w, "General", 5);
+		y = drawSettingsSection(g, x, y, w, "General", SettingsLayout.GENERAL_ROWS);
 		int rowX = x + SETTINGS_PANEL_INSET;
 		int rowW = w - SETTINGS_PANEL_INSET * 2;
 		y = drawSettingsToggleRow(g, mouseX, mouseY, rowX, y, rowW, "HUD Overlay", "Toggle the overlay ON/OFF", tracker.isEnabled(), tracker::toggleHud);
 		y = drawSettingsToggleRow(g, mouseX, mouseY, rowX, y, rowW, "Tracking Engine", "Toggle DRT's tracking", tracker.isTrackingEnabled(), tracker::toggleTracking);
 		y = drawSettingsToggleRow(g, mouseX, mouseY, rowX, y, rowW, "Fancy Menu", "Toggle DRT's fancy Croesus menu", tracker.isFancyMenuEnabled(), tracker::toggleFancyMenu);
 		y = drawSettingsToggleRow(g, mouseX, mouseY, rowX, y, rowW, "Croesus Overlay", "Toggle Croesus chest overlay", tracker.isCroesusOverlayEnabled(), tracker::toggleCroesusOverlay);
+		y = drawSettingsActionRow(g, mouseX, mouseY, rowX, y, rowW, "Chest Panel", "Move the profit list and chest breakdown", "Edit Position", true,
+			() -> minecraft.gui.setScreen(new CroesusPositionScreen(tracker, this)));
 		y = drawSettingsDropdownRow(g, mouseX, mouseY, rowX, y, rowW, "HUD Display", "Change where DRT's overlay is displayed", visibilityLabel(config.hudVisibilityMode), SettingsDropdown.VISIBILITY);
 		return y + SettingsLayout.SECTION_BOTTOM_PADDING;
 	}

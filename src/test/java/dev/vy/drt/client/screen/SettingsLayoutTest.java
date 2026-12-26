@@ -42,13 +42,14 @@ class SettingsLayoutTest {
 
 	@Test
 	void settingsRowsFitTheTallerColumnAndFallBackToScrolling() {
-		int[] left = {5, 2, 2};
+		int[] left = {SettingsLayout.GENERAL_ROWS, 2, 2};
 		int[] right = {6, 4};
 		// GUI scale 2 and 3 at 1080p, then windowed GUI scale 3.
-		assertEquals(22, SettingsLayout.fitRowHeight(272, SettingsLayout.MAX_ROW_HEIGHT, left, right));
-		assertEquals(21, SettingsLayout.fitRowHeight(262, SettingsLayout.MAX_ROW_HEIGHT, left, right));
+		assertEquals(20, SettingsLayout.fitRowHeight(272, SettingsLayout.MAX_ROW_HEIGHT, left, right));
+		assertEquals(19, SettingsLayout.fitRowHeight(262, SettingsLayout.MAX_ROW_HEIGHT, left, right));
 		assertEquals(18, SettingsLayout.fitRowHeight(238, SettingsLayout.MAX_ROW_HEIGHT, left, right));
-		assertTrue(SettingsLayout.tallestColumn(18, left, right) <= 238);
+		assertEquals(249, SettingsLayout.tallestColumn(18, left, right));
+		assertTrue(SettingsLayout.tallestColumn(18, left, right) > 238);
 		// GUI scale 4: even the minimum row height overflows, so the tab scrolls instead of clipping.
 		assertEquals(SettingsLayout.MIN_ROW_HEIGHT, SettingsLayout.fitRowHeight(172, SettingsLayout.MAX_ROW_HEIGHT, left, right));
 		assertTrue(SettingsLayout.tallestColumn(SettingsLayout.MIN_ROW_HEIGHT, left, right) > 172);
