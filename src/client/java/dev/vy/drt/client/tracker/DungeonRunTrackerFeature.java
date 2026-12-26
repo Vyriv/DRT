@@ -508,6 +508,11 @@ public final class DungeonRunTrackerFeature {
 	private int lastHoveredCroesusPartySlot = -1;
 	private CroesusMenuKey lastCroesusPartyScan;
 	private CroesusMenuKey lastCroesusHighlightMenu;
+	private final RenderCache<CroesusMenuKey, List<CroesusChestRow>> chestRowsCache = new RenderCache<>();
+	private final RenderCache<List<Object>, OverlayLayout> hudLayoutCache = new RenderCache<>();
+	private final Map<String, Integer> hudTextWidths = new HashMap<>();
+	private Object measuredFont;
+	private final Map<String, Set<Slot>> diagnosedInventorySlots = new HashMap<>();
 	private List<CroesusMainMenuRunSlot> croesusMainHighlights = List.of();
 	private List<CroesusChestRow> croesusChestHighlights = List.of();
 	private CroesusChestRow croesusBestNormal;
@@ -697,6 +702,10 @@ public final class DungeonRunTrackerFeature {
 		flushPendingIncidentChatNotify();
 		handleDragging(client);
 		rewardDirty = true;
+		chestRowsCache.clear();
+		hudLayoutCache.clear();
+		hudTextWidths.clear();
+		diagnosedInventorySlots.clear();
 		if (!trackingEnabled) {
 			currentRewardMenu(client);
 			pauseCurrentRunForUnavailable(now);
@@ -835,7 +844,7 @@ public final class DungeonRunTrackerFeature {
 			if (mainMenu) {
 				croesusMainHighlights = currentCroesusMainMenuRunSlots(client);
 			} else {
-				croesusChestHighlights = readCroesusChestRows(client);
+				croesusChestHighlights = currentCroesusChestRows(client);
 				croesusBestNormal = bestNormalChest(croesusChestHighlights);
 				croesusBestKey = bestKeyChest(croesusChestHighlights, croesusBestNormal);
 			}
@@ -1092,14 +1101,21 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	public OverlayLayout buildHudLayout(Minecraft client, boolean includeResetLine) {
-		return OverlayLayouts.build(
-				overlayPreset,
-				currentOverlayStats(),
-				text -> client.font.width(text),
-				client.font.lineHeight,
-				customOverlayLayout,
-				includeResetLine
-		);
+		OverlayStats stats = currentOverlayStats();
+		List<Object> key = java.util.Arrays.asList(client.font, client.font.lineHeight, overlayPreset, customOverlayLayout, includeResetLine,
+			stats.floorTag, stats.totalRuns, stats.sessionRuns, stats.avgRunTimeMs, stats.sessionRunTimeMs,
+			stats.totalRunTimeMs, stats.runsPerHour, stats.sCount, stats.sPlusCount, stats.totalProfit,
+			stats.sessionProfit, stats.profitPerRun, stats.profitPerHour, stats.runsPerHourPaused, stats.resetLabel);
+		return hudLayoutCache.get(key, () -> OverlayLayouts.build(overlayPreset, stats,
+			text -> measuredHudWidth(client, text), client.font.lineHeight, customOverlayLayout, includeResetLine));
+	}
+
+	private int measuredHudWidth(Minecraft client, String text) {
+		if (measuredFont != client.font || hudTextWidths.size() >= 512) {
+			measuredFont = client.font;
+			hudTextWidths.clear();
+		}
+		return hudTextWidths.computeIfAbsent(text, client.font::width);
 	}
 
 	public OverlayLayout buildPreviewLayout(Minecraft client, OverlayPreset preset, String customText) {
@@ -2522,12 +2538,10 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private List<CroesusChestRow> currentCroesusChestRows(Minecraft client) {
-		CroesusMenuKey key = lastCroesusHighlightMenu;
-		if (key != null && key.screen == rewardScreen && key.menu == rewardMenu && key.stateId == rewardStateId
-				&& key.historyRevision == DrtConfigManager.historyRevision()
-				&& key.tick == client.level.getGameTime() && key.priceRevision == PriceCache.revision()
-				&& key.bounds.equals(currentContainerBounds(client))) return croesusChestHighlights;
-		return readCroesusChestRows(client);
+		if (currentRewardMenu(client).kind() != Kind.OFFERS) return List.of();
+		CroesusMenuKey key = new CroesusMenuKey(rewardScreen, rewardMenu, rewardStateId,
+			currentContainerBounds(client), DrtConfigManager.historyRevision(), PriceCache.revision(), client.level.getGameTime());
+		return chestRowsCache.get(key, () -> readCroesusChestRows(client));
 	}
 
 	private List<CroesusChestRow> readCroesusChestRows(Minecraft client) {
@@ -2546,7 +2560,6 @@ public final class DungeonRunTrackerFeature {
 		for (int slotIndex = 0; slotIndex < menu.slots.size(); slotIndex++) {
 			Slot slot = menu.slots.get(slotIndex);
 			if (!isServerOwnedSlot(slot)) {
-				diagnoseRejectedPlayerInventoryStack(slot, "currentCroesusChestRows");
 				continue;
 			}
 			ItemStack stack = slot.getItem();
@@ -2862,6 +2875,7 @@ public final class DungeonRunTrackerFeature {
 			scannedRewardScreens.clear();
 
 			List<String> runLore = cleanLoreLines(stack);
+			List<DungeonRunCompletionRecord> completions = DrtConfigManager.getRunCompletions();
 			CroesusRunSelection.Evidence evidence = CroesusRunSelection.parse(
 				cleanText(stack.getHoverName().getString()),
 				runLore,
@@ -2870,7 +2884,7 @@ public final class DungeonRunTrackerFeature {
 			);
 			RunOwnership.Resolution direct = RunOwnership.resolveCroesus(
 				evidence,
-				DrtConfigManager.getRunCompletions(),
+				completions,
 				selectedAtMillis,
 				DrtConfigManager.getCurrentAccountUuid()
 			);
@@ -2889,7 +2903,7 @@ public final class DungeonRunTrackerFeature {
 						cleanLoreLines(visibleStack), selectedAtMillis, java.time.ZoneId.systemDefault()));
 				}
 				ordered = RunOwnership.resolveCroesusMenuOrder(visible, selectedRow,
-					DrtConfigManager.getRunCompletions(), selectedAtMillis, DrtConfigManager.getCurrentAccountUuid());
+					completions, selectedAtMillis, DrtConfigManager.getCurrentAccountUuid());
 			}
 			RunOwnership.Resolution resolution = RunOwnership.finishCroesusClick(direct, ordered, newestVisibleRow);
 			if (resolution.matched()) {
@@ -2931,10 +2945,10 @@ public final class DungeonRunTrackerFeature {
 		AbstractContainerMenu menu = client.player.containerMenu;
 		if (menu == null) return;
 		long now = System.currentTimeMillis();
-		List<CroesusPartyRecovery.Entry> entries = new ArrayList<>();
 		CroesusMenuKey key = new CroesusMenuKey(screen, menu, menu.getStateId(), null, DrtConfigManager.historyRevision(), 0, 0);
 		if (key.equals(lastCroesusPartyScan)) return;
 		lastCroesusPartyScan = key;
+		List<CroesusPartyRecovery.Entry> entries = new ArrayList<>();
 		for (Slot slot : menu.slots) {
 			if (!rewardSlots.runAt(slot.index)) continue;
 			ItemStack stack = slot.getItem();
@@ -2951,6 +2965,7 @@ public final class DungeonRunTrackerFeature {
 		for (var match : CroesusPartyRecovery.plan(entries, DrtConfigManager.getRunCompletions()).entrySet()) {
 			if (DrtConfigManager.updateRunCompletionParty(match.getKey(), match.getValue())) updated++;
 		}
+		lastCroesusPartyScan = new CroesusMenuKey(screen, menu, menu.getStateId(), null, DrtConfigManager.historyRevision(), 0, 0);
 		if (updated > 0) DungeonRunTracker.LOGGER.info("[DRT] Croesus menu filled party details for {} run(s)", updated);
 	}
 
@@ -3251,6 +3266,7 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private void endCroesusVisit() {
+		chestRowsCache.clear();
 		visibleChestPanel = null;
 		// Preserve the pending chest owner and collection window for late rewards after a warp.
 		if (rewardRunOwner.croesus()) rewardRunOwner = RunOwnership.Owner.none();
@@ -6190,7 +6206,7 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private void diagnoseRejectedPlayerInventoryStack(Slot slot, String handler) {
-		if (slot == null) return;
+		if (slot == null || !diagnosedInventorySlots.computeIfAbsent(handler, unused -> new HashSet<>()).add(slot)) return;
 		ItemStack stack = slot.getItem();
 		if (stack == null || stack.isEmpty()) return;
 		String name = cleanText(stack.getHoverName().getString());
