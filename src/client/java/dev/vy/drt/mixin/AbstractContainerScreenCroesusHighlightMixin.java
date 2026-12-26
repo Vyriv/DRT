@@ -27,8 +27,10 @@ public abstract class AbstractContainerScreenCroesusHighlightMixin {
 		float delta,
 		CallbackInfo ci
 	) {
-		DrtClient.extractCroesusSlotHighlights(Minecraft.getInstance(), graphics, mouseX, mouseY);
-		DrtClient.extractChestOverlay(Minecraft.getInstance(), graphics, mouseX, mouseY);
+		Minecraft client = Minecraft.getInstance();
+		if (client.gui.screen() != (Object) this) return;
+		DrtClient.extractCroesusSlotHighlights(client, graphics, mouseX, mouseY);
+		DrtClient.extractChestOverlay(client, graphics, mouseX, mouseY);
 	}
 	//? } else {
 	/*@Inject(
@@ -42,8 +44,10 @@ public abstract class AbstractContainerScreenCroesusHighlightMixin {
 		float delta,
 		CallbackInfo ci
 	) {
-		DrtClient.extractCroesusSlotHighlights(Minecraft.getInstance(), graphics, mouseX, mouseY);
-		DrtClient.extractChestOverlay(Minecraft.getInstance(), graphics, mouseX, mouseY);
+		Minecraft client = Minecraft.getInstance();
+		if (client.gui.screen() != (Object) this) return;
+		DrtClient.extractCroesusSlotHighlights(client, graphics, mouseX, mouseY);
+		DrtClient.extractChestOverlay(client, graphics, mouseX, mouseY);
 	}
 	*///?}
 }

@@ -28,7 +28,7 @@ public abstract class ContainerScreenFancyMenuMixin {
 		CallbackInfo ci
 	) {
 		Minecraft client = Minecraft.getInstance();
-		if (DrtClient.shouldSuppressVanillaContainerPresentation(client)) {
+		if (client.gui.screen() == (Object) this && DrtClient.shouldSuppressVanillaContainerPresentation(client)) {
 			ci.cancel();
 		}
 	}

@@ -1,20 +1,37 @@
 package dev.vy.drt.tracking;
 
-/** Screen titles for the Catacombs chest list where the Croesus profit overlay belongs. */
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Normalized titles narrow the search. Only server slots can establish a reward menu. */
 public final class RewardMenuTitles {
-	private RewardMenuTitles() {
+	private static final Pattern FLOOR = Pattern.compile(
+		"(?:THE |MASTER (?:MODE )?(?:THE )?)?CATACOMBS - FLOOR (?:I{1,3}|IV|V|VI|VII|[1-7])");
+	private static final Pattern BROWSER = Pattern.compile(
+		"(?:\\([1-9]\\d*/[1-9]\\d*\\) )?(?:CROESUS|VESUVIUS)(?: MENU| CHEST| CHESTS| REWARDS)?");
+	private static final Pattern KUUDRA_RUN = Pattern.compile(
+		"KUUDRA - (?:BASIC|HOT|BURNING|FIERY|INFERNAL) TIER");
+	private static final List<String> TIERS = List.of(
+		"WOOD", "GOLD", "DIAMOND", "EMERALD", "OBSIDIAN", "BEDROCK", "FREE", "PAID");
+
+	private RewardMenuTitles() {}
+
+	public static boolean isCatacombsRewardMenu(String title) {
+		return title != null && title.contains("CATACOMBS") && FLOOR.matcher(title).matches();
 	}
 
-	public static boolean isCatacombsRewardMenu(String normalizedTitle) {
-		if (normalizedTitle == null || normalizedTitle.isBlank()) return false;
-		return normalizedTitle.startsWith("CATACOMBS - FLOOR ")
-			|| normalizedTitle.startsWith("THE CATACOMBS - FLOOR ")
-			|| normalizedTitle.startsWith("MASTER CATACOMBS - FLOOR ")
-			|| normalizedTitle.startsWith("MASTER MODE CATACOMBS - FLOOR ")
-			|| normalizedTitle.startsWith("MASTER MODE THE CATACOMBS - FLOOR ");
+	public static boolean isBrowser(String title) {
+		return title != null && (title.contains("CROESUS") || title.contains("VESUVIUS"))
+			&& BROWSER.matcher(title).matches();
 	}
 
-	public static boolean shouldDrawProfitOverlay(boolean enabled, String normalizedTitle, int chestRows) {
-		return enabled && chestRows > 0 && isCatacombsRewardMenu(normalizedTitle);
+	public static boolean isRun(String title) {
+		return isCatacombsRewardMenu(title) || (title != null && KUUDRA_RUN.matcher(title).matches());
+	}
+
+	public static String tier(String title) {
+		if (title == null) return null;
+		String shortName = title.endsWith(" CHEST") ? title.substring(0, title.length() - 6) : title;
+		return TIERS.contains(shortName) ? shortName + " CHEST" : null;
 	}
 }

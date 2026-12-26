@@ -244,10 +244,11 @@ public final class DrtClient implements ClientModInitializer {
 		});
 
 		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+			if (tracker != null) tracker.onScreenInitialized(screen);
 			ScreenMouseEvents.allowMouseClick(screen).register(new ScreenMouseEvents.AllowMouseClick() {
 				@Override
 				public boolean allowMouseClick(Screen s, MouseButtonEvent event) {
-					if (s instanceof DungeonTrackerPositionScreen) {
+					if (s != client.gui.screen() || s instanceof DungeonTrackerPositionScreen) {
 						return true;
 					}
 					if (tracker != null && tracker.handleScreenMouseClick(client, event.x(), event.y(), event.button())) {
@@ -257,19 +258,19 @@ public final class DrtClient implements ClientModInitializer {
 				}
 			});
 			ScreenMouseEvents.allowMouseDrag(screen).register((s, event, horizontalAmount, verticalAmount) -> {
-				if (tracker != null && tracker.shouldBlockContainerMouseInput(client)) {
+				if (s == client.gui.screen() && tracker != null && tracker.shouldBlockContainerMouseInput(client)) {
 					return false;
 				}
 				return true;
 			});
 			ScreenMouseEvents.allowMouseScroll(screen).register((s, mouseX, mouseY, horizontalAmount, verticalAmount) -> {
-				if (tracker != null && tracker.shouldBlockContainerMouseInput(client)) {
+				if (s == client.gui.screen() && tracker != null && tracker.shouldBlockContainerMouseInput(client)) {
 					return false;
 				}
 				return true;
 			});
 			ScreenMouseEvents.allowMouseRelease(screen).register((s, event) -> {
-				if (tracker != null && tracker.shouldBlockContainerMouseInput(client)) {
+				if (s == client.gui.screen() && tracker != null && tracker.shouldBlockContainerMouseInput(client)) {
 					return false;
 				}
 				return true;

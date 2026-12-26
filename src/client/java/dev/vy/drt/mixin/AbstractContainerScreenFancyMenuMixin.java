@@ -33,7 +33,7 @@ public abstract class AbstractContainerScreenFancyMenuMixin {
 		CallbackInfo ci
 	) {
 		Minecraft client = Minecraft.getInstance();
-		if (!DrtClient.shouldSuppressVanillaContainerPresentation(client)) return;
+		if (client.gui.screen() != (Object) this || !DrtClient.shouldSuppressVanillaContainerPresentation(client)) return;
 		// Draw Fancy before cancel. extractContents will not run after this returns.
 		DrtClient.extractChestOverlay(client, graphics, mouseX, mouseY);
 		ci.cancel();

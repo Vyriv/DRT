@@ -56,6 +56,8 @@ import dev.vy.drt.tracking.KismetChargeLedger;
 import dev.vy.drt.tracking.WheelOfFateEvidence;
 import dev.vy.drt.tracking.ResolvedLoot;
 import dev.vy.drt.tracking.RewardChestCapture;
+import dev.vy.drt.tracking.RewardMenu;
+import dev.vy.drt.tracking.RewardMenu.Kind;
 import dev.vy.drt.tracking.RewardMenuTitles;
 import dev.vy.drt.tracking.RewardChatBlock;
 import dev.vy.drt.tracking.RewardOpenRefusal;
@@ -94,6 +96,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.ClickEvent;
@@ -151,8 +154,7 @@ public final class DungeonRunTrackerFeature {
 	private static final Pattern SHORT_FLOOR_PATTERN = Pattern.compile("(?:^|[^A-Z0-9])([FM])\\s*([1-7])(?:$|[^A-Z0-9])");
 	private static final Pattern SCORE_GRADE_PATTERN = Pattern.compile("\\bSCORE\\b.*(?:\\((S\\+|S|A|B|C|D)\\)|(?:^|\\s)(S\\+|S|A|B|C|D)\\s*$)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SCORE_VALUE_PATTERN = Pattern.compile("\\bSCORE\\b\\s*:?\\s*(\\d{1,3})", Pattern.CASE_INSENSITIVE);
-	/** Hypixel paginated Croesus title, e.g. "(1/3) CROESUS". */
-	private static final Pattern CROESUS_PAGED_TITLE_PATTERN = Pattern.compile("^\\(\\d+/\\d+\\)\\s+CROESUS$");
+
 	/** Croesus run lore: "Opened Chest: Wood" or "Opened Chests: 1". */
 	private static final Pattern OPENED_CHEST_LINE_PATTERN = Pattern.compile("^(?:OPENED CHESTS?|CHESTS? OPENED)\\s*:\\s*(.*)$");
 	private static final Pattern OPENED_CHEST_COUNT_PATTERN = Pattern.compile("^(\\d+)(?:\\s*/\\s*\\d+)?$");
@@ -481,12 +483,26 @@ public final class DungeonRunTrackerFeature {
 	/** Set while viewing a Croesus preview with an Open button; consumed on the subsequent open. */
 	private String armedPreviewRewardChestTitle = "";
 	private long armedPreviewRewardChestCost = -1L;
-	/** Last Croesus chest row the player hovered; used when Hypixel opens "Master Catacombs - Floor X". */
+	/** Tier hints apply only to the transition from a verified offer list. */
 	private String lastHoveredCroesusChestTitle = "";
 	private String lastSelectedCroesusChestTitle = "";
 	private Screen selectedCroesusSourceScreen;
 	private boolean selectedCroesusRunBound;
 	private boolean croesusNavigationActive;
+	private RewardMenu.View rewardView = RewardMenu.View.NONE;
+	private RewardMenu rewardSlots;
+	private Object rewardLevel;
+	private AbstractContainerScreen<?> rewardScreen;
+	private AbstractContainerMenu rewardMenu;
+	private int rewardStateId;
+	private String rewardTitle = "";
+	private boolean rewardDirty;
+	private RewardMenu.View loadingFrom;
+	private OverlayChestData rewardData;
+	private long rewardPriceRevision;
+	private boolean rewardDataReady;
+	private RewardMenu.PendingOpen pendingOpen;
+
 	private CroesusMenuKey lastHoveredCroesusMenu;
 	private int lastHoveredCroesusPartySlot = -1;
 	private CroesusMenuKey lastCroesusPartyScan;
@@ -679,12 +695,15 @@ public final class DungeonRunTrackerFeature {
 		long now = System.currentTimeMillis();
 		flushPendingIncidentChatNotify();
 		handleDragging(client);
+		rewardDirty = true;
 		if (!trackingEnabled) {
+			currentRewardMenu(client);
 			pauseCurrentRunForUnavailable(now);
 			return;
 		}
 		resumeCurrentRunAfterUnavailable(now);
 		updateDungeonContext(client);
+		currentRewardMenu(client);
 		// Assign / switch pending chest title before GUI loot merge so a new chest
 		// cannot bleed into the previous pending session.
 		captureRewardChestCosts(client);
@@ -793,9 +812,9 @@ public final class DungeonRunTrackerFeature {
 	 */
 	public void extractCroesusSlotHighlights(Minecraft client, GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY) {
 		if (client == null || client.player == null || !(client.gui.screen() instanceof AbstractContainerScreen<?> screen)) return;
-		String title = normalize(screen.getTitle().getString());
-		boolean mainMenu = isCroesusMainMenuTitle(title);
-		boolean chestMenu = !mainMenu && isCroesusChestListTitle(title);
+		RewardMenu.View view = currentRewardMenu(client);
+		boolean mainMenu = view.kind() == Kind.RUNS;
+		boolean chestMenu = view.profit(croesusOverlayEnabled);
 		if (!mainMenu && !chestMenu) {
 			lastCroesusHighlightMenu = null;
 			return;
@@ -805,7 +824,7 @@ public final class DungeonRunTrackerFeature {
 		ScreenBounds bounds = currentContainerBounds(client);
 		long history = DrtConfigManager.historyRevision();
 		if (mainMenu) observeHoveredCroesusParty(client, menu, screen, bounds, history, mouseX, mouseY);
-		if (!croesusOverlayEnabled || isFancyRewardMenuActive(client)) return;
+		if (!croesusOverlayEnabled) return;
 		// Offer profitability also depends on price changes and tick-owned tracker settings.
 		CroesusMenuKey key = new CroesusMenuKey(screen, menu, menu.getStateId(), bounds, history,
 			chestMenu ? PriceCache.revision() : 0, chestMenu && client.level != null ? client.level.getGameTime() : 0);
@@ -814,7 +833,7 @@ public final class DungeonRunTrackerFeature {
 			if (mainMenu) {
 				croesusMainHighlights = currentCroesusMainMenuRunSlots(client);
 			} else {
-				croesusChestHighlights = currentCroesusChestRows(client);
+				croesusChestHighlights = readCroesusChestRows(client);
 				croesusBestNormal = bestNormalChest(croesusChestHighlights);
 				croesusBestKey = bestKeyChest(croesusChestHighlights, croesusBestNormal);
 			}
@@ -930,6 +949,7 @@ public final class DungeonRunTrackerFeature {
 
 	public void setTrackingEnabled(boolean trackingEnabled) {
 		this.trackingEnabled = trackingEnabled;
+		if (!trackingEnabled) cancelAutoOpenRewardChest();
 		if (!trackingEnabled) pauseCurrentRunForUnavailable(System.currentTimeMillis());
 		DrtConfigManager.getConfig().trackingEnabled = trackingEnabled;
 		DrtConfigManager.save();
@@ -946,6 +966,7 @@ public final class DungeonRunTrackerFeature {
 
 	public void setCroesusOverlayEnabled(boolean croesusOverlayEnabled) {
 		this.croesusOverlayEnabled = croesusOverlayEnabled;
+		if (!croesusOverlayEnabled) cancelAutoOpenRewardChest();
 		DrtConfigManager.getConfig().croesusOverlayEnabled = croesusOverlayEnabled;
 		DrtConfigManager.save();
 	}
@@ -961,6 +982,7 @@ public final class DungeonRunTrackerFeature {
 
 	public void setFancyMenuEnabled(boolean fancyMenuEnabled) {
 		this.fancyMenuEnabled = fancyMenuEnabled;
+		clearFancyMenuHitTargets();
 		DrtConfigManager.getConfig().fancyMenuEnabled = fancyMenuEnabled;
 		DrtConfigManager.save();
 	}
@@ -985,14 +1007,7 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private boolean isFancyRewardMenuActive(Minecraft client) {
-		if (!fancyMenuEnabled || client == null || client.player == null) return false;
-		// Fancy Menu is Croesus reward-chest presentation only. Do not replace mid-dungeon
-		// chests, Kuudra free/paid, or unrelated container screens.
-		if (!isHubCroesusRewardBrowsing()) return false;
-		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen)) return false;
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		String canonicalTitle = canonicalRewardChestTitle(normalizedTitle);
-		if (canonicalTitle == null || !isCatacombsRewardChest(canonicalTitle)) return false;
+		if (!currentRewardMenu(client).fancy(fancyMenuEnabled)) return false;
 		OverlayChestData data = currentOverlayChestData(client);
 		return data != null && data.entries() != null && !data.entries().isEmpty();
 	}
@@ -1445,8 +1460,22 @@ public final class DungeonRunTrackerFeature {
 	public boolean handleScreenMouseClick(Minecraft client, double mouseX, double mouseY, int button, boolean moveMode) {
 		int mx = (int) mouseX;
 		int my = (int) mouseY;
-		if (!moveMode && button == 0) observeCroesusRunSelection(client, mx, my);
-		if (!moveMode && (button == 0 || button == 1) && handleFancyMenuClick(client, mx, my, button)) return true;
+		rewardDirty = true;
+		RewardMenu.View view = currentRewardMenu(client);
+		cancelAutoOpenRewardChest();
+		if (!moveMode && button == 0) {
+			if (view.kind() == Kind.RUNS) observeCroesusRunSelection(client, mx, my);
+			if (view.kind() == Kind.OFFERS) {
+				ScreenBounds bounds = currentContainerBounds(client);
+				for (Slot slot : rewardMenu.slots) {
+					if (pointInRect(mx, my, bounds.left + slot.x, bounds.top + slot.y, 16, 16)) {
+						lastSelectedCroesusChestTitle = java.util.Objects.requireNonNullElse(rewardSlots.offerAt(slot.index), "");
+						break;
+					}
+				}
+			}
+		}
+		if (!moveMode && handleFancyMenuClick(client, mx, my, button)) return true;
 		if (button == 0 && !moveMode && handleChestTitleClick(client, mx, my)) return true;
 		if (button == 0 && !moveMode && handleChestKeyModifierClick(client, mx, my)) return true;
 		if (!moveMode && (button == 0 || button == 1) && handleCroesusOverlayClick(client, mx, my, button)) return true;
@@ -1515,8 +1544,6 @@ public final class DungeonRunTrackerFeature {
 		return pointInRect(mouseX, mouseY, x, keyY - 4, CHEST_OVERLAY_W, lineH + 2);
 	}
 
-	private long lastChestTitleClickMillis;
-	private String lastChestTitleClicked = "";
 	private long autoOpenRewardChestAtMillis;
 	private long autoOpenRewardChestDeadlineMillis;
 	private static final long AUTO_OPEN_REWARD_CHEST_DELAY_MS = 500L;
@@ -1536,27 +1563,7 @@ public final class DungeonRunTrackerFeature {
 		int lineH = client.font.lineHeight + 2;
 		if (pointInRect(mouseX, mouseY, x, y - 4, CHEST_OVERLAY_W, lineH + 4)) {
 			long now = System.currentTimeMillis();
-			if (now - lastChestTitleClickMillis < 500 && data.chestTitle.equals(lastChestTitleClicked)) {
-				// Double click: Open chest
-				if (client.gui.screen() instanceof AbstractContainerScreen<?> screen) {
-					String normalizedTitle = normalize(screen.getTitle().getString());
-					if (isCroesusChestListTitle(normalizedTitle)) {
-						List<CroesusChestRow> rows = currentCroesusChestRows(client);
-						for (CroesusChestRow row : rows) {
-							if (row.canonicalTitle.equals(canonicalRewardChestTitle(normalize(data.chestTitle)))) {
-								invokeInventoryPickupClick(client, row.menuSlotIndex);
-								lastChestTitleClickMillis = 0;
-								lootScreenPendingMillis = 0; // Cancel delayed loot history opening
-								return true;
-							}
-						}
-					}
-				}
-			}
 
-			// Single click: View history (or first part of double click)
-			lastChestTitleClickMillis = now;
-			lastChestTitleClicked = data.chestTitle;
 			pendingLootScreenFloorFilter = hudStatsFloor();
 			pendingLootScreenSearchFilter = shortChestName(data.chestTitle);
 			lootScreenPendingMillis = now + 500;
@@ -1571,61 +1578,55 @@ public final class DungeonRunTrackerFeature {
 		CroesusChestRow row = croesusOverlayRowAt(client, mouseX, mouseY);
 		if (row == null) return false;
 
-		CroesusChestRow mapped = resolveCroesusChestRow(client, row.canonicalTitle);
-		if (mapped == null) {
-			DungeonRunTracker.LOGGER.debug("[DRT] Croesus overlay click: unmapped chest {}", row.canonicalTitle);
-			return true;
-		}
-
 		lootScreenPendingMillis = 0L;
-		lastSelectedCroesusChestTitle = mapped.canonicalTitle;
-		lastHoveredCroesusChestTitle = mapped.canonicalTitle;
+		if (!row.canonicalTitle.equals(rewardSlots.offerAt(row.menuSlotIndex))) return true;
+		lastSelectedCroesusChestTitle = row.canonicalTitle;
 		if (button == 1) {
 			scheduleAutoOpenRewardChest();
 		} else {
 			cancelAutoOpenRewardChest();
 		}
 
-		if (!invokeInventoryPickupClick(client, mapped.menuSlotIndex)) {
+		if (!invokeInventoryPickupClick(client, row.menuSlotIndex)) {
+			lastSelectedCroesusChestTitle = "";
 			cancelAutoOpenRewardChest();
 		}
 		return true;
 	}
 
-	private CroesusChestRow resolveCroesusChestRow(Minecraft client, String canonicalTitle) {
-		for (CroesusChestRow candidate : currentCroesusChestRows(client)) {
-			if (candidate.canonicalTitle.equals(canonicalTitle)) return candidate;
-		}
-		return null;
-	}
-
 	private void scheduleAutoOpenRewardChest() {
+		pendingOpen = new RewardMenu.PendingOpen(rewardTitle, lastSelectedCroesusChestTitle, false);
 		long now = System.currentTimeMillis();
 		autoOpenRewardChestAtMillis = now + AUTO_OPEN_REWARD_CHEST_DELAY_MS;
 		autoOpenRewardChestDeadlineMillis = autoOpenRewardChestAtMillis + AUTO_OPEN_REWARD_CHEST_RETRY_MS;
 	}
 
 	private void cancelAutoOpenRewardChest() {
+		pendingOpen = null;
 		autoOpenRewardChestAtMillis = 0L;
 		autoOpenRewardChestDeadlineMillis = 0L;
 	}
 
 	private void tryConsumeAutoOpenRewardChest(Minecraft client) {
-		if (autoOpenRewardChestAtMillis <= 0L) return;
+		if (pendingOpen == null) return;
 		long now = System.currentTimeMillis();
-		if (now < autoOpenRewardChestAtMillis) return;
-		if (now > autoOpenRewardChestDeadlineMillis) {
+		if (now > autoOpenRewardChestDeadlineMillis || !croesusOverlayEnabled) {
 			cancelAutoOpenRewardChest();
 			return;
 		}
-		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen) || client.player == null || client.gameMode == null) return;
-		if (resolveCanonicalRewardChestTitle(normalize(screen.getTitle().getString()), client.player.containerMenu) == null) return;
-
-		int slotIndex = findOpenRewardChestSlotIndex(client.player.containerMenu);
-		if (slotIndex < 0) return;
-		if (invokeInventoryPickupClick(client, slotIndex)) {
+		if (now < autoOpenRewardChestAtMillis || client.gameMode == null) return;
+		rewardDirty = true;
+		RewardMenu.View view = currentRewardMenu(client);
+		if (pendingOpen == null || !pendingOpen.arrived() || view.kind() != Kind.PREVIEW) return;
+		DungeonChestOffer offer = cachedChestOffersByTitle.get(pendingOpen.tier());
+		Long cost = parseChestCost(rewardMenu.getSlot(view.openSlot()).getItem());
+		if (offer != null && offer.costBreakdown != null && offer.costBreakdown.baseChestCostKnown
+				&& cost != null && offer.costBreakdown.baseChestCostCoins != cost.longValue()) {
 			cancelAutoOpenRewardChest();
+			return;
 		}
+		cancelAutoOpenRewardChest();
+		invokeInventoryPickupClick(client, view.openSlot());
 	}
 
 	private int findOpenRewardChestSlotIndex(AbstractContainerMenu menu) {
@@ -1640,12 +1641,7 @@ public final class DungeonRunTrackerFeature {
 	private boolean stackIndicatesOpenRewardChest(ItemStack stack) {
 		if (stack == null || stack.isEmpty()) return false;
 		String name = normalize(cleanText(stack.getHoverName().getString()));
-		if (name.contains("OPEN REWARD CHEST") || name.regionMatches(true, 0, "Click to open", 0, 13)) return true;
-		for (String line : cleanLoreLines(stack)) {
-			String normalized = normalize(line);
-			if (normalized.contains("OPEN REWARD CHEST") || normalized.regionMatches(true, 0, "Click to open", 0, 13)) return true;
-		}
-		return false;
+		return RewardMenu.openButton(name);
 	}
 
 	private boolean invokeInventoryPickupClick(Minecraft client, int menuSlotIndex) {
@@ -1681,12 +1677,9 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private CroesusChestRow croesusOverlayRowAt(Minecraft client, int mouseX, int mouseY) {
-		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen)) return null;
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		if (!isCroesusChestListTitle(normalizedTitle)) return null;
-
-		List<CroesusChestRow> rows = currentCroesusChestRows(client);
-		if (rows.isEmpty()) return null;
+		if (!currentRewardMenu(client).profit(croesusOverlayEnabled) || lastCroesusHighlightMenu == null) return null;
+		List<CroesusChestRow> rows = croesusChestHighlights;
+		if (rows.isEmpty() || hoveredChestSlot(rows, mouseX, mouseY) != null) return null;
 
 		int screenW = client.getWindow().getGuiScaledWidth();
 		ScreenBounds bounds = currentContainerBounds(client);
@@ -2102,14 +2095,12 @@ public final class DungeonRunTrackerFeature {
 		clearFancyMenuHitTargets();
 		if (!isFancyRewardMenuActive(client)) return false;
 
-		AbstractContainerScreen<?> screen = (AbstractContainerScreen<?>) client.gui.screen();
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		String canonicalTitle = canonicalRewardChestTitle(normalizedTitle);
+		String canonicalTitle = rewardView.tier();
 		OverlayChestData data = currentOverlayChestData(client);
 		if (data == null || data.entries() == null || data.entries().isEmpty()) return false;
 
 		AbstractContainerMenu menu = client.player.containerMenu;
-		fancyOpenSlotIndex = findOpenRewardChestSlotIndex(menu);
+		fancyOpenSlotIndex = rewardView.openSlot();
 		fancyBackSlotIndex = findBackChestSlotIndex(menu);
 		fancyRerollSlotIndex = findRerollChestSlotIndex(menu);
 
@@ -2407,18 +2398,22 @@ public final class DungeonRunTrackerFeature {
 	 */
 	private boolean handleFancyMenuClick(Minecraft client, int mouseX, int mouseY, int button) {
 		if (!isFancyMenuPresentationActive(client)) return false;
+		AbstractContainerMenu menu = client.player.containerMenu;
 		if (button == 0) {
 			if (fancyOpenBtnW > 0 && fancyOpenSlotIndex >= 0
 				&& pointInRect(mouseX, mouseY, fancyOpenBtnX, fancyOpenBtnY, fancyOpenBtnW, fancyOpenBtnH)) {
-				return invokeInventoryPickupClick(client, fancyOpenSlotIndex);
+				if (fancyOpenSlotIndex == rewardView.openSlot()) invokeInventoryPickupClick(client, fancyOpenSlotIndex);
+				return true;
 			}
 			if (fancyBackBtnW > 0 && fancyBackSlotIndex >= 0
 				&& pointInRect(mouseX, mouseY, fancyBackBtnX, fancyBackBtnY, fancyBackBtnW, fancyBackBtnH)) {
-				return invokeInventoryPickupClick(client, fancyBackSlotIndex);
+				if (fancyBackSlotIndex == findBackChestSlotIndex(menu)) invokeInventoryPickupClick(client, fancyBackSlotIndex);
+				return true;
 			}
 			if (fancyRerollBtnW > 0 && fancyRerollSlotIndex >= 0
 				&& pointInRect(mouseX, mouseY, fancyRerollBtnX, fancyRerollBtnY, fancyRerollBtnW, fancyRerollBtnH)) {
-				return invokeInventoryPickupClick(client, fancyRerollSlotIndex);
+				if (fancyRerollSlotIndex == findRerollChestSlotIndex(menu)) invokeInventoryPickupClick(client, fancyRerollSlotIndex);
+				return true;
 			}
 		}
 		return true;
@@ -2449,15 +2444,9 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private boolean extractRenderStateCroesusChestOverlay(Minecraft client, GuiGraphicsExtractor g, int mouseX, int mouseY) {
-		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen)) return false;
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		if (!isCroesusChestListTitle(normalizedTitle)) return false;
-
+		if (!currentRewardMenu(client).profit(croesusOverlayEnabled)) return false;
 		List<CroesusChestRow> rows = currentCroesusChestRows(client);
-		boolean floorOverlay = RewardMenuTitles.shouldDrawProfitOverlay(croesusOverlayEnabled, normalizedTitle, rows.size());
-		boolean namedOverlay = croesusOverlayEnabled && !rows.isEmpty()
-			&& (normalizedTitle.contains("CROESUS") || normalizedTitle.contains("VESUVIUS"));
-		if (!floorOverlay && !namedOverlay) return false;
+		if (rows.isEmpty()) return false;
 
 		int screenW = client.getWindow().getGuiScaledWidth();
 		ScreenBounds bounds = currentContainerBounds(client);
@@ -2471,9 +2460,7 @@ public final class DungeonRunTrackerFeature {
 		CroesusChestRow bestNormal = bestNormalChest(rows);
 		CroesusChestRow bestKey = bestKeyChest(rows, bestNormal);
 		CroesusChestRow hoverRow = hoveredChestSlot(rows, mouseX, mouseY);
-		if (hoverRow != null) {
-			lastHoveredCroesusChestTitle = hoverRow.canonicalTitle;
-		}
+		lastHoveredCroesusChestTitle = hoverRow == null ? "" : hoverRow.canonicalTitle;
 		CroesusChestRow tooltipRow = null;
 		boolean itemTooltipActive = hoverRow != null;
 
@@ -2554,6 +2541,15 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private List<CroesusChestRow> currentCroesusChestRows(Minecraft client) {
+		CroesusMenuKey key = lastCroesusHighlightMenu;
+		if (key != null && key.screen == rewardScreen && key.menu == rewardMenu && key.stateId == rewardStateId
+				&& key.historyRevision == DrtConfigManager.historyRevision()
+				&& key.tick == client.level.getGameTime() && key.priceRevision == PriceCache.revision()
+				&& key.bounds.equals(currentContainerBounds(client))) return croesusChestHighlights;
+		return readCroesusChestRows(client);
+	}
+
+	private List<CroesusChestRow> readCroesusChestRows(Minecraft client) {
 		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen) || client.player == null) return List.of();
 		AbstractContainerMenu menu = client.player.containerMenu;
 		if (menu == null) return List.of();
@@ -2574,7 +2570,7 @@ public final class DungeonRunTrackerFeature {
 			}
 			ItemStack stack = slot.getItem();
 			if (stack.isEmpty()) continue;
-			String canonicalKey = canonicalChestTitleFromStack(stack);
+			String canonicalKey = rewardSlots.offerAt(slotIndex);
 			if (canonicalKey == null) continue;
 			if (canonicalKey.equals("FREE CHEST") || canonicalKey.equals("PAID CHEST")) sawKuudraChest = true;
 			if (isCatacombsRewardChest(canonicalKey)) sawDungeonChest = true;
@@ -2725,7 +2721,7 @@ public final class DungeonRunTrackerFeature {
 		int y = Math.max(6, Math.min(screenH - 12, bounds.top() + 2));
 
 		if (pointInRect(mouseX, mouseY, x, y - 4, CHEST_OVERLAY_W, lineH + 4)) {
-			drawTooltip(client, g, List.of("Click to view " + data.chestTitle + " in loot history", "Double-click to open chest in Croesus"), mouseX, mouseY);
+			drawTooltip(client, g, "Click to view " + data.chestTitle + " in loot history", mouseX, mouseY);
 		}
 
 		int cursorY = y;
@@ -2858,8 +2854,7 @@ public final class DungeonRunTrackerFeature {
 
 	private List<CroesusMainMenuRunSlot> currentCroesusMainMenuRunSlots(Minecraft client) {
 		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen) || client.player == null) return List.of();
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		if (!isCroesusMainMenuTitle(normalizedTitle)) return List.of();
+		if (currentRewardMenu(client).kind() != Kind.RUNS) return List.of();
 
 		AbstractContainerMenu menu = client.player.containerMenu;
 		if (menu == null) return List.of();
@@ -2868,7 +2863,7 @@ public final class DungeonRunTrackerFeature {
 		for (int slotIndex = 0; slotIndex < menu.slots.size(); slotIndex++) {
 			Slot slot = menu.slots.get(slotIndex);
 			// Upper Croesus grid only: never treat player inventory / backpack as runs.
-			if (!isServerOwnedSlot(slot)) continue;
+			if (!rewardSlots.runAt(slotIndex)) continue;
 			ItemStack stack = slot.getItem();
 			if (stack.isEmpty() || isCroesusMainMenuChromeStack(stack)) continue;
 			CroesusMainMenuRunState runState = parseCroesusMainMenuRunState(stack);
@@ -2886,16 +2881,15 @@ public final class DungeonRunTrackerFeature {
 
 	private void observeCroesusRunSelection(Minecraft client, int mouseX, int mouseY) {
 		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen) || client.player == null) return;
-		if (!isCroesusMainMenuTitle(normalize(screen.getTitle().getString()))) return;
+		if (currentRewardMenu(client).kind() != Kind.RUNS) return;
 		AbstractContainerMenu menu = client.player.containerMenu;
 		if (menu == null) return;
 		ScreenBounds bounds = currentContainerBounds(client);
 		for (Slot slot : menu.slots) {
-			if (!isServerOwnedSlot(slot) || !pointInRect(mouseX, mouseY, bounds.left + slot.x, bounds.top + slot.y, 16, 16)) continue;
+			if (!rewardSlots.runAt(slot.index) || !pointInRect(mouseX, mouseY, bounds.left + slot.x, bounds.top + slot.y, 16, 16)) continue;
 			ItemStack stack = slot.getItem();
 			if (stack.isEmpty() || isCroesusMainMenuChromeStack(stack)) return;
 
-			croesusNavigationActive = true;
 			selectedCroesusSourceScreen = screen;
 			long selectedAtMillis = System.currentTimeMillis();
 			selectedCroesusRunBound = false;
@@ -2925,7 +2919,7 @@ public final class DungeonRunTrackerFeature {
 				List<CroesusRunSelection.Evidence> visible = new ArrayList<>();
 				int selectedRow = -1;
 				for (Slot visibleSlot : menu.slots) {
-					if (!isServerOwnedSlot(visibleSlot)) continue;
+					if (!rewardSlots.runAt(visibleSlot.index)) continue;
 					ItemStack visibleStack = visibleSlot.getItem();
 					if (visibleStack.isEmpty() || isCroesusMainMenuChromeStack(visibleStack)) continue;
 					if (visibleSlot.index < slot.index) newestVisibleRow = false;
@@ -2972,7 +2966,7 @@ public final class DungeonRunTrackerFeature {
 	 */
 	private void scanCroesusMenuParties(Minecraft client) {
 		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen) || client.player == null) return;
-		if (!isCroesusMainMenuTitle(normalize(screen.getTitle().getString()))) return;
+		if (currentRewardMenu(client).kind() != Kind.RUNS) return;
 		AbstractContainerMenu menu = client.player.containerMenu;
 		if (menu == null) return;
 		long now = System.currentTimeMillis();
@@ -2981,7 +2975,7 @@ public final class DungeonRunTrackerFeature {
 		if (key.equals(lastCroesusPartyScan)) return;
 		lastCroesusPartyScan = key;
 		for (Slot slot : menu.slots) {
-			if (!isServerOwnedSlot(slot)) continue;
+			if (!rewardSlots.runAt(slot.index)) continue;
 			ItemStack stack = slot.getItem();
 			if (stack.isEmpty() || isCroesusMainMenuChromeStack(stack)) continue;
 			List<String> lore = cleanLoreLines(stack);
@@ -3003,7 +2997,7 @@ public final class DungeonRunTrackerFeature {
 			ScreenBounds bounds, long history, int mouseX, int mouseY) {
 		CroesusMenuKey key = new CroesusMenuKey(screen, menu, menu.getStateId(), bounds, history, 0, 0);
 		for (Slot slot : menu.slots) {
-			if (!isServerOwnedSlot(slot) || !pointInRect(mouseX, mouseY, bounds.left + slot.x, bounds.top + slot.y, 16, 16)) continue;
+			if (!rewardSlots.runAt(slot.index) || !pointInRect(mouseX, mouseY, bounds.left + slot.x, bounds.top + slot.y, 16, 16)) continue;
 			ItemStack stack = slot.getItem();
 			if (slot.index == lastHoveredCroesusPartySlot && key.equals(lastHoveredCroesusMenu)) return;
 			lastHoveredCroesusPartySlot = slot.index;
@@ -3201,25 +3195,136 @@ public final class DungeonRunTrackerFeature {
 		g.fill(right - 1, top, right, bottom, borderColor);
 	}
 
-	private boolean isCroesusMainMenuTitle(String normalizedTitle) {
-		if (normalizedTitle == null || normalizedTitle.isBlank()) return false;
-		if (normalizedTitle.equals("VESUVIUS") || normalizedTitle.contains("VESUVIUS")) return true;
-		if (normalizedTitle.equals("CROESUS")
-				|| normalizedTitle.equals("CROESUS CHEST")
-				|| normalizedTitle.equals("CROESUS MENU")) {
-			return true;
-		}
-		// Paginated Hypixel title: "(1/3) Croesus"
-		return CROESUS_PAGED_TITLE_PATTERN.matcher(normalizedTitle).matches();
+	public void onScreenInitialized(Screen screen) {
+		if (!(screen instanceof ContainerScreen)) resetRewardPresentation();
 	}
 
-	private boolean isCroesusChestListTitle(String normalizedTitle) {
-		if (normalizedTitle == null || normalizedTitle.isBlank()) return false;
-		if (isCroesusMainMenuTitle(normalizedTitle)) return false;
-		if (canonicalRewardChestTitle(normalizedTitle) != null) return false;
-		return isRewardsMenuTitle(normalizedTitle)
-				|| normalizedTitle.contains("CROESUS")
-				|| normalizedTitle.contains("VESUVIUS");
+	// Render, slot borders, tracking and mouse input all observe the same server revision.
+	private RewardMenu.View currentRewardMenu(Minecraft client) {
+		if (client == null || client.player == null || client.level == null
+				|| !(client.gui.screen() instanceof ContainerScreen screen)
+				|| screen.getMenu() != client.player.containerMenu || client.player.containerMenu == client.player.inventoryMenu) {
+			resetRewardPresentation();
+			return RewardMenu.View.NONE;
+		}
+		if (rewardLevel != client.level) {
+			resetRewardPresentation();
+			rewardLevel = client.level;
+		}
+		AbstractContainerMenu menu = screen.getMenu();
+		String title = normalize(screen.getTitle().getString());
+		boolean changed = screen != rewardScreen || menu != rewardMenu || !rewardTitle.equals(title);
+		if (!changed && !rewardDirty && rewardStateId == menu.getStateId()) return rewardView;
+
+		boolean revised = rewardStateId != menu.getStateId();
+		if (changed || revised) {
+			clearFancyMenuHitTargets();
+			lastCroesusHighlightMenu = null;
+		}
+		if (changed) {
+			if (loadingFrom != null) endCroesusVisit();
+			loadingFrom = null;
+			lootScreenPendingMillis = 0;
+		}
+		rewardScreen = screen;
+		rewardMenu = menu;
+		rewardTitle = title;
+		rewardStateId = menu.getStateId();
+		rewardDirty = false;
+		rewardDataReady = false;
+		rewardData = null;
+		RewardMenu evidence = new RewardMenu(title, isKuudraRewardsListTitle(title));
+		rewardSlots = evidence;
+		if (evidence.candidate()) {
+			boolean browser = RewardMenuTitles.isBrowser(title);
+			for (Slot slot : menu.slots) {
+				boolean serverOwned = isServerOwnedSlot(slot);
+				if (!serverOwned || slot.container != screen.getMenu().getContainer()) continue;
+				ItemStack stack = slot.getItem();
+				if (stack.isEmpty()) continue;
+				String name = normalize(stack.getHoverName().getString());
+				List<String> lore = browser || RewardMenuTitles.tier(name) != null || RewardMenu.openButton(name)
+					? cleanLoreLines(stack).stream().map(this::normalize).toList() : List.of();
+				if (name.equals("GO BACK") && !stack.is(Items.ARROW)) continue;
+				if (name.equals("CLOSE") && !stack.is(Items.BARRIER)) continue;
+				evidence.inspect(slot.index, serverOwned, name, lore, !isRewardChestUiStack(stack));
+			}
+			// The screen may be installed before its initial contents packet. It owns no UI yet.
+			if (!evidence.populated()) {
+				if (pendingOpen != null && pendingOpen.arrived()) cancelAutoOpenRewardChest();
+				clearFancyMenuHitTargets();
+				lastCroesusHighlightMenu = null;
+				if (loadingFrom == null) loadingFrom = rewardView;
+				rewardView = RewardMenu.View.NONE;
+				croesusNavigationActive = false;
+				rewardDirty = true;
+				return RewardMenu.View.NONE;
+			}
+		}
+		boolean loaded = loadingFrom != null;
+		RewardMenu.View previous = loaded ? loadingFrom : rewardView;
+		loadingFrom = null;
+		String selected = lastSelectedCroesusChestTitle.isEmpty() ? lastHoveredCroesusChestTitle : lastSelectedCroesusChestTitle;
+		if (previous.kind() == Kind.OFFERS && selected.isEmpty() && !evidence.hasOffers()
+				&& previous.title().equals(title)) {
+			selected = java.util.Objects.requireNonNullElse(matchRewardChestTitleByOpenCost(menu), "");
+		}
+		boolean live = insideDungeon || (insideKuudra && !inDungeonHub);
+		RewardMenu.View next = evidence.identify(previous, inDungeonHub, live, selected.isEmpty() ? null : selected);
+		if ((next.kind() == Kind.NONE && previous.kind() != Kind.NONE) || (next.kind() == Kind.RUNS && previous.kind() != Kind.RUNS)
+				|| (previous.browsing() && !next.browsing())) {
+			endCroesusVisit();
+		}
+		if (next.kind() != Kind.OFFERS || changed || previous.kind() != Kind.OFFERS) {
+			lastHoveredCroesusChestTitle = "";
+			lastSelectedCroesusChestTitle = "";
+		}
+		if (pendingOpen != null) {
+			pendingOpen = pendingOpen.follow(next, changed || loaded);
+			if (pendingOpen == null) cancelAutoOpenRewardChest();
+		}
+		croesusNavigationActive = next.browsing();
+		rewardView = next;
+		return next;
+	}
+
+	private void endCroesusVisit() {
+		// Preserve the pending chest owner and collection window for late rewards after a warp.
+		if (rewardRunOwner.croesus()) rewardRunOwner = RunOwnership.Owner.none();
+		selectedCroesusSourceScreen = null;
+		selectedCroesusRunBound = false;
+		croesusRunViewFloor = DungeonFloor.UNKNOWN;
+		croesusNavigationActive = false;
+		lastHoveredCroesusChestTitle = "";
+		lastSelectedCroesusChestTitle = "";
+		viewedCroesusChestTitles.clear();
+		lastCroesusPartyScan = null;
+		trackedRewardScreen = null;
+		armedPreviewRewardChestTitle = "";
+		armedPreviewRewardChestCost = -1L;
+		lastHoveredCroesusPartySlot = -1;
+		croesusMainHighlights = List.of();
+		croesusChestHighlights = List.of();
+		croesusBestNormal = null;
+		croesusBestKey = null;
+		lastHoveredCroesusMenu = null;
+		lastCroesusHighlightMenu = null;
+		clearFancyMenuHitTargets();
+		cancelAutoOpenRewardChest();
+		lootScreenPendingMillis = 0;
+	}
+
+	private void resetRewardPresentation() {
+		if (rewardScreen == null && !croesusNavigationActive && pendingOpen == null && rewardLevel == null) return;
+		endCroesusVisit();
+		rewardView = RewardMenu.View.NONE;
+		loadingFrom = null;
+		rewardData = null;
+		rewardSlots = null;
+		rewardScreen = null;
+		rewardMenu = null;
+		rewardLevel = null;
+		rewardTitle = "";
 	}
 
 	private boolean lineClearlyIndicatesUnopenedChest(String normalized) {
@@ -3268,13 +3373,18 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private OverlayChestData currentOverlayChestData(Minecraft client) {
-		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen)) return null;
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		AbstractContainerMenu liveMenu = client.player == null ? null : client.player.containerMenu;
-		String canonicalTitle = resolveCanonicalRewardChestTitle(normalizedTitle, liveMenu);
-		// Pending loot must not put the breakdown on Croesus menus or unrelated containers
-		// (island chests, minions, sacks) opened while a chest is still pending.
+		String canonicalTitle = currentRewardMenu(client).tier();
 		if (canonicalTitle == null) return null;
+		long prices = PriceCache.revision();
+		if (!rewardDataReady || rewardPriceRevision != prices) {
+			rewardData = readOverlayChestData(rewardMenu, canonicalTitle);
+			rewardPriceRevision = prices;
+			rewardDataReady = true;
+		}
+		return rewardData;
+	}
+
+	private OverlayChestData readOverlayChestData(AbstractContainerMenu liveMenu, String canonicalTitle) {
 		DungeonChestOffer offer = cachedChestOffersByTitle.get(canonicalTitle);
 		if (offer == null && pendingLootChestAssigned && toDisplayChestTitle(canonicalTitle).equalsIgnoreCase(pendingLootChestTitle)) {
 			offer = new DungeonChestOffer(pendingLootChestTitle, pendingLootCostBreakdown, 0L, pendingLootEntries);
@@ -3283,7 +3393,7 @@ public final class DungeonRunTrackerFeature {
 		// Live Wood-Bedrock GUIs have the real stacks. Prefer them over Croesus Contents lore,
 		// which used to drop items like Precursor Gear and then stick that incomplete list here.
 		List<DungeonLootEntry> liveEntries = List.of();
-		if (liveMenu != null && isCatacombsRewardChest(canonicalTitle)) {
+		if (isCatacombsRewardChest(canonicalTitle)) {
 			liveEntries = collectLiveRewardChestLootEntries(liveMenu);
 		}
 		if ((offer == null || offer.lootEntries == null || offer.lootEntries.isEmpty()) && liveEntries.isEmpty()) {
@@ -3296,7 +3406,7 @@ public final class DungeonRunTrackerFeature {
 		ChestCostBreakdown breakdown = offer != null && offer.costBreakdown != null
 				? offer.costBreakdown.copy()
 				: new ChestCostBreakdown();
-		if (breakdown.baseChestCostCoins <= 0L && liveMenu != null && isCatacombsRewardChest(canonicalTitle)) {
+		if (breakdown.baseChestCostCoins <= 0L && isCatacombsRewardChest(canonicalTitle)) {
 			ChestCostBreakdown liveCost = parseLiveRewardChestCostBreakdown(liveMenu, canonicalTitle);
 			if (liveCost.baseChestCostCoins > 0L) breakdown.baseChestCostCoins = liveCost.baseChestCostCoins;
 			if (!breakdown.usedDungeonChestKey && liveCost.usedDungeonChestKey) {
@@ -3455,64 +3565,6 @@ public final class DungeonRunTrackerFeature {
 		return pendingLootChestAssigned
 			&& canonicalTitle != null
 			&& toDisplayChestTitle(canonicalTitle).equalsIgnoreCase(pendingLootChestTitle);
-	}
-
-	private String canonicalRewardChestTitle(String normalizedTitle) {
-		if (normalizedTitle == null || normalizedTitle.isBlank()) return null;
-		if (REWARD_CHEST_TITLES.contains(normalizedTitle)) return normalizedTitle;
-		String mapped = TIER_NAME_TO_CHEST_TITLE.get(normalizedTitle);
-		if (mapped != null) return mapped;
-		for (String title : REWARD_CHEST_TITLES) {
-			if (normalizedTitle.equals(title) || normalizedTitle.startsWith(title + " ")) return title;
-		}
-		return null;
-	}
-
-	/**
-	 * Hypixel often titles the open/preview GUI "Master Catacombs - Floor VII" instead of "Bedrock Chest".
-	 * Resolve the Wood-Bedrock tier from recent Croesus interaction or menu contents.
-	 */
-	private String resolveCanonicalRewardChestTitle(String normalizedScreenTitle, AbstractContainerMenu menu) {
-		String direct = canonicalRewardChestTitle(normalizedScreenTitle);
-		if (direct != null) return direct;
-		if (!isRewardsMenuTitle(normalizedScreenTitle)) return null;
-		// The Croesus chest list shares this title; its chest rows must keep going through offer caching.
-		if (menuHasChestListRows(menu) || !menuHasServerItems(menu)) return null;
-
-		if (pendingLootChestAssigned && pendingLootChestTitle != null && !pendingLootChestTitle.isBlank()) {
-			String pending = canonicalRewardChestTitle(normalize(pendingLootChestTitle));
-			if (pending != null) return pending;
-		}
-		if (armedPreviewRewardChestTitle != null && !armedPreviewRewardChestTitle.isBlank()) {
-			return armedPreviewRewardChestTitle;
-		}
-		if (lastSelectedCroesusChestTitle != null && !lastSelectedCroesusChestTitle.isBlank()) {
-			return lastSelectedCroesusChestTitle;
-		}
-		if (lastHoveredCroesusChestTitle != null && !lastHoveredCroesusChestTitle.isBlank()) {
-			return lastHoveredCroesusChestTitle;
-		}
-
-		return matchRewardChestTitleByOpenCost(menu);
-	}
-
-	private boolean menuHasServerItems(AbstractContainerMenu menu) {
-		if (menu == null) return false;
-		for (int slotIndex = 0; slotIndex < menu.slots.size(); slotIndex++) {
-			Slot slot = menu.getSlot(slotIndex);
-			if (slot != null && isServerOwnedSlot(slot) && !slot.getItem().isEmpty()) return true;
-		}
-		return false;
-	}
-
-	private boolean menuHasChestListRows(AbstractContainerMenu menu) {
-		if (menu == null) return false;
-		for (int slotIndex = 0; slotIndex < menu.slots.size(); slotIndex++) {
-			Slot slot = menu.getSlot(slotIndex);
-			if (slot == null || !isServerOwnedSlot(slot)) continue;
-			if (canonicalChestTitleFromStack(slot.getItem()) != null) return true;
-		}
-		return false;
 	}
 
 	private String matchRewardChestTitleByOpenCost(AbstractContainerMenu menu) {
@@ -3959,16 +4011,20 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private void captureRewardChestCosts(Minecraft client) {
-		if (!(client.gui.screen() instanceof AbstractContainerScreen<?> screen) || client.player == null) return;
-
-		String normalizedTitle = normalize(screen.getTitle().getString());
-		AbstractContainerMenu menu = client.player.containerMenu;
-		if (isCroesusMainMenuTitle(normalizedTitle)) {
-			croesusNavigationActive = true;
+		RewardMenu.View view = currentRewardMenu(client);
+		if (view.kind() == Kind.NONE) return;
+		Screen screen = rewardScreen;
+		String normalizedTitle = view.title();
+		AbstractContainerMenu menu = rewardMenu;
+		if (view.kind() == Kind.RUNS) {
 			if (selectedCroesusSourceScreen != screen) clearSelectedCroesusRun();
+			viewedCroesusChestTitles.clear();
+			return;
 		}
-		if (isCroesusChestListTitle(normalizedTitle)) bindSelectedCroesusRun(System.currentTimeMillis());
-		String canonicalRewardTitle = resolveCanonicalRewardChestTitle(normalizedTitle, menu);
+		if (view.kind() == Kind.OFFERS && view.browsing() && selectedCroesusSourceScreen != null) {
+			bindSelectedCroesusRun(System.currentTimeMillis());
+		}
+		String canonicalRewardTitle = view.tier();
 		DungeonFloor menuTitleFloor = rewardContextFloorFromTitle(normalizedTitle);
 		long now = System.currentTimeMillis();
 		if (screen != trackedRewardScreen) {
@@ -3991,7 +4047,7 @@ public final class DungeonRunTrackerFeature {
 			}
 			if (lootWindowUntilMillis <= 0L || now > lootWindowUntilMillis) return;
 
-			if (isRewardChestPreviewScreen(menu)) {
+			if (view.kind() == Kind.PREVIEW) {
 				String previewKey = "preview#" + canonicalRewardTitle + "#" + menu.containerId;
 				refreshRewardModifierScan(menu, previewKey, now);
 				// Do not re-parse Croesus list offers from the preview menu. Preview icons often
@@ -4002,7 +4058,7 @@ public final class DungeonRunTrackerFeature {
 				// Arm so the paid open counts even if this tier was already opened earlier in Croesus
 				// (offers are cached by title, so a second Wood from another run looks "Already Opened").
 				armedPreviewRewardChestTitle = canonicalRewardTitle;
-				Long previewCost = parseChestCost(menu.getSlot(findOpenRewardChestSlotIndex(menu)).getItem());
+				Long previewCost = parseChestCost(menu.getSlot(view.openSlot()).getItem());
 				armedPreviewRewardChestCost = previewCost == null ? -1L : previewCost;
 				capturePersistedDungeonChestPreview(screen, menu, canonicalRewardTitle, previewCost, now);
 				// Keep key-requirement from this preview so the subsequent open can bill a key.
@@ -4081,11 +4137,7 @@ public final class DungeonRunTrackerFeature {
 			scannedRewardScreens.removeIf(key -> key.startsWith("opened#" + leftTitle + "#"));
 		}
 
-		if (isCroesusMainMenuTitle(normalizedTitle)) {
-			viewedCroesusChestTitles.clear();
-		}
-
-		if (!isRewardsMenuTitle(normalizedTitle) && !isCroesusChestListTitle(normalizedTitle)) return;
+		if (view.kind() != Kind.OFFERS) return;
 
 		// Back on the chest list - drop any unused preview arm (backed out without opening).
 		armedPreviewRewardChestTitle = "";
@@ -4163,7 +4215,7 @@ public final class DungeonRunTrackerFeature {
 		long now
 	) {
 		if (incomingFloor == null || incomingFloor == DungeonFloor.UNKNOWN) return false;
-		if (!isRewardsMenuTitle(normalizedTitle) && !isCroesusChestListTitle(normalizedTitle)) return false;
+		if (!rewardView.title().equals(normalizedTitle)) return false;
 		if (!isHubCroesusRewardBrowsing()) return false;
 
 		DungeonFloor previousFloor = pendingLootFloor;
@@ -4202,7 +4254,7 @@ public final class DungeonRunTrackerFeature {
 			}
 			ItemStack stack = menu.getSlot(slotIndex).getItem();
 			if (stack.isEmpty()) continue;
-			String canonicalKey = canonicalChestTitleFromStack(stack);
+			String canonicalKey = rewardSlots.offerAt(slotIndex);
 			if (canonicalKey == null) continue;
 			int fingerprint = chestOfferFingerprint(stack);
 			Integer previous = cachedChestOfferFingerprintsByTitle.get(canonicalKey);
@@ -4232,23 +4284,7 @@ public final class DungeonRunTrackerFeature {
 	private String canonicalChestTitleFromStack(ItemStack stack) {
 		if (stack == null || stack.isEmpty()) return null;
 		String chestTitle = normalize(cleanText(stack.getHoverName().getString()));
-		if (REWARD_CHEST_TITLES.contains(chestTitle)) return chestTitle;
-		// Exact short names like "GOLD" are only chest rows on the chest-list GUI.
-		// Prefix matching "GOLD " false-positives Gold Ingot / Emerald Blade / etc.
-		if (TIER_NAME_TO_CHEST_TITLE.containsKey(chestTitle)) {
-			Minecraft client = Minecraft.getInstance();
-			if (client.gui.screen() instanceof AbstractContainerScreen<?> screen) {
-				String screenTitle = normalize(screen.getTitle().getString());
-				if (isCroesusChestListTitle(screenTitle) || isRewardsMenuTitle(screenTitle)) {
-					return TIER_NAME_TO_CHEST_TITLE.get(chestTitle);
-				}
-			}
-			return null;
-		}
-		for (String title : REWARD_CHEST_TITLES) {
-			if (chestTitle.equals(title) || chestTitle.startsWith(title + " ")) return title;
-		}
-		return null;
+		return REWARD_CHEST_TITLES.contains(chestTitle) ? chestTitle : null;
 	}
 
 	private int chestOfferFingerprint(ItemStack stack) {
@@ -4662,16 +4698,12 @@ public final class DungeonRunTrackerFeature {
 			&& now - trackedRewardScreenSinceMillis >= REWARD_SCREEN_SETTLE_MS;
 	}
 
-	private boolean isRewardChestPreviewScreen(AbstractContainerMenu menu) {
-		return findOpenRewardChestSlotIndex(menu) >= 0;
-	}
-
 	private void captureOpenedRewardChestLootIfViewing(Minecraft client, long now) {
 		if (!(client.gui.screen() instanceof AbstractContainerScreen<?>) || client.player == null) return;
-		String canonical = canonicalRewardChestTitle(normalize(client.gui.screen().getTitle().getString()));
+		String canonical = currentRewardMenu(client).tier();
 		if (canonical == null || !pendingLootChestAssigned) return;
 		if (!rewardScreenSettled(client.gui.screen(), now)) return;
-		if (isRewardChestPreviewScreen(client.player.containerMenu)) return;
+		if (rewardView.kind() == Kind.PREVIEW) return;
 		// Same chest session only: do not merge a different title into pending.
 		if (!toDisplayChestTitle(canonical).equalsIgnoreCase(pendingLootChestTitle)) return;
 		captureOpenedRewardChestLoot(client, client.player.containerMenu, now);
@@ -4682,7 +4714,7 @@ public final class DungeonRunTrackerFeature {
 	private void captureOpenedRewardChestLoot(Minecraft client, AbstractContainerMenu menu, long now) {
 		if (client == null || client.player == null || menu == null || !pendingLootChestAssigned) return;
 		if (client.gui.screen() instanceof AbstractContainerScreen<?>) {
-			String canonical = canonicalRewardChestTitle(normalize(client.gui.screen().getTitle().getString()));
+			String canonical = currentRewardMenu(client).tier();
 			if (canonical == null) return;
 			if (!toDisplayChestTitle(canonical).equalsIgnoreCase(pendingLootChestTitle)) return;
 		}
@@ -5495,7 +5527,7 @@ public final class DungeonRunTrackerFeature {
 		lastLevelIdentity = null;
 		// Keep the loot window across brief player/level unavailability (dungeon → hub warps).
 		// Clearing it here reset openedChestsThisWindow mid-Croesus and undercounted opens.
-		cancelAutoOpenRewardChest();
+		resetRewardPresentation();
 		dragging = false;
 		positionDirty = false;
 	}
@@ -5513,7 +5545,7 @@ public final class DungeonRunTrackerFeature {
 		flushPendingLootRecord();
 		clearLiveCompletion();
 		clearSelectedCroesusRun();
-		croesusNavigationActive = false;
+		resetRewardPresentation();
 		startCurrentRunTiming(now);
 		RunSession run = trackingSession.startRun(
 			RunMode.DUNGEON,
@@ -5548,7 +5580,7 @@ public final class DungeonRunTrackerFeature {
 		flushPendingLootRecord();
 		clearLiveCompletion();
 		clearSelectedCroesusRun();
-		croesusNavigationActive = false;
+		resetRewardPresentation();
 		startCurrentRunTiming(now);
 		currentRunCompletionFingerprint = "";
 		observedDungeonParty = List.of();
@@ -6155,19 +6187,11 @@ public final class DungeonRunTrackerFeature {
 		return new DungeonLootEntry(candidateName, itemId, quantity);
 	}
 
-	private boolean isRewardsMenuTitle(String normalizedTitle) {
-		return RewardMenuTitles.isCatacombsRewardMenu(normalizedTitle)
-				|| normalizedTitle.contains("KUUDRA")
-				|| (insideKuudra && !isPlayerStorageTitle(normalizedTitle)
-					&& (normalizedTitle.contains("REWARD") || normalizedTitle.contains("CHEST")));
-	}
-
-	private static boolean isPlayerStorageTitle(String normalizedTitle) {
-		return normalizedTitle.equals("CHEST")
-				|| normalizedTitle.equals("LARGE CHEST")
-				|| normalizedTitle.startsWith("ENDER CHEST")
-				|| normalizedTitle.contains("BACKPACK")
-				|| normalizedTitle.contains("MINION");
+	private boolean isKuudraRewardsListTitle(String normalizedTitle) {
+		return normalizedTitle.equals("KUUDRA") || normalizedTitle.equals("KUUDRA REWARDS")
+			|| normalizedTitle.equals("KUUDRA CHESTS") || normalizedTitle.equals("KUUDRA REWARD CHESTS")
+			|| (insideKuudra && (normalizedTitle.equals("REWARDS") || normalizedTitle.equals("REWARD CHESTS")
+				|| normalizedTitle.equals("REWARD CHEST")));
 	}
 
 	private Long parseChestCost(ItemStack stack) {
@@ -6939,16 +6963,10 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private boolean isHubCroesusRewardBrowsing() {
-		// Croesus run titles mark the hub as Kuudra, and the last run stays active after warping out.
-		if (inDungeonHub && !insideDungeon) return true;
-		return !currentRunActive && !insideDungeon && !insideKuudra;
+		return croesusNavigationActive && !insideDungeon;
 	}
 
 	private void rememberCroesusRunViewFloor(String normalizedTitle, String canonicalRewardTitle, DungeonFloor titleFloor) {
-		if (isCroesusMainMenuTitle(normalizedTitle)) {
-			croesusRunViewFloor = DungeonFloor.UNKNOWN;
-			return;
-		}
 		if (canonicalRewardTitle == null && titleFloor != DungeonFloor.UNKNOWN && inDungeonHub && !insideDungeon) {
 			croesusRunViewFloor = titleFloor;
 		}
@@ -7545,7 +7563,7 @@ public final class DungeonRunTrackerFeature {
 	}
 
 	private void discardUnconfirmedRewardCapture() {
-		String canonical = canonicalRewardChestTitle(normalize(pendingLootChestTitle));
+		String canonical = RewardMenuTitles.tier(normalize(pendingLootChestTitle));
 		if (canonical != null && openedRewardChestTitlesInLootWindow.remove(canonical)) {
 			openedRewardChestsInLootWindow = Math.max(0, openedRewardChestsInLootWindow - 1);
 		}
