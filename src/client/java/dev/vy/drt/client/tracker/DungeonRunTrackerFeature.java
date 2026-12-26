@@ -7600,6 +7600,8 @@ public final class DungeonRunTrackerFeature {
 		if (cleanedName.startsWith("SHINY ")) {
 			cleanedName = cleanedName.substring("SHINY ".length()).trim();
 		}
+		String rewardAlias = dev.vy.drt.price.LootItemAliases.byName(cleanedName);
+		if (rewardAlias != null) return rewardAlias;
 		String masterStarId = resolveMasterStarItemId(cleanedName);
 		if (masterStarId != null) return masterStarId;
 		String alias = ITEM_ID_ALIASES.get(cleanedName);
@@ -8070,7 +8072,7 @@ public final class DungeonRunTrackerFeature {
 		aliases.put("ANANKE FEATHERS", "ANANKE_FEATHER");
 		aliases.put("WHEEL OF FATE", "WHEEL_OF_FATE");
 		aliases.put("MANDRAA", "MANDRAA");
-		aliases.put("HELLSTORM WAND", "HELLSTORM_WAND");
+		aliases.put("HELLSTORM WAND", "HELLSTORM_STAFF");
 		aliases.put("TENTACLE DYE", "TENTACLE_DYE");
 		aliases.put("HEAVY PEARL", "HEAVY_PEARL");
 		for (int tier = 1; tier <= 10; tier++) {
@@ -8107,8 +8109,8 @@ public final class DungeonRunTrackerFeature {
 		aliases.put("FOURTH MASTER STAR", "FOURTH_MASTER_STAR");
 		aliases.put("FIFTH MASTER STAR", "FIFTH_MASTER_STAR");
 		aliases.put("DARK CLAYMORE", "DARK_CLAYMORE");
-		aliases.put("LIVID DYE", "LIVID_DYE");
-		aliases.put("NECRON DYE", "NECRON_DYE");
+		aliases.put("LIVID DYE", "DYE_LIVID");
+		aliases.put("NECRON DYE", "DYE_NECRON");
 		aliases.put("NECRON BLADE", "NECRON_BLADE");
 		aliases.put("NECROMANCER SWORD", "NECROMANCER_SWORD");
 		aliases.put("BONZO STAFF", "BONZO_STAFF");
@@ -8120,8 +8122,8 @@ public final class DungeonRunTrackerFeature {
 		aliases.put("PRECURSOR GEAR", "PRECURSOR_GEAR");
 		aliases.put("SUSPICIOUS VIAL", "SUSPICIOUS_VIAL");
 		aliases.put("GIANT TOOTH", "GIANT_TOOTH");
-		aliases.put("SADAN'S BROOCH", "SADANS_BROOCH");
-		aliases.put("SADANS BROOCH", "SADANS_BROOCH");
+		aliases.put("SADAN'S BROOCH", "SADAN_BROOCH");
+		aliases.put("SADANS BROOCH", "SADAN_BROOCH");
 		aliases.put("NECROMANCER'S BROOCH", "NECROMANCER_BROOCH");
 		aliases.put("NECROMANCERS BROOCH", "NECROMANCER_BROOCH");
 		aliases.put("RED NOSE", "RED_NOSE");

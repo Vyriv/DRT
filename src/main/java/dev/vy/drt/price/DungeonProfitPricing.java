@@ -91,7 +91,8 @@ public final class DungeonProfitPricing {
 		}
 
 		if (itemIdUpper.isBlank()) {
-			itemIdUpper = inferPriceItemIdFromRawName(rawUpper);
+			itemIdUpper = LootItemAliases.forPricing("", rawUpper);
+			if (itemIdUpper.isBlank()) itemIdUpper = inferPriceItemIdFromRawName(rawUpper);
 		}
 		if (!itemIdUpper.isBlank()) {
 			String resolvedItemId = normalizeLootPriceId(itemIdUpper, rawUpper);
@@ -518,6 +519,7 @@ public final class DungeonProfitPricing {
 	}
 
 	private static String normalizeLootPriceId(String itemId, String rawName) {
+		itemId = LootItemAliases.forPricing(itemId, rawName);
 		if (itemId.equals("SPIRIT_PET") || itemId.equals("PET_SPIRIT")) {
 			if (rawName.contains("LEGENDARY")) return "PET-SPIRIT-LEGENDARY";
 			if (rawName.contains("EPIC")) return "PET-SPIRIT-EPIC";
